@@ -351,6 +351,7 @@
     baseKind = kind;
     if (kind === 'sat') { map.removeLayer(streetLayer); satLayer.addTo(map); }
     else { map.removeLayer(satLayer); streetLayer.addTo(map); }
+    if (document.body && document.body.classList) document.body.classList.toggle('sat', kind === 'sat');
     $$('[data-base]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.base === kind ? 'true' : 'false'));
   }
 
@@ -991,6 +992,35 @@
     searchInput.setAttribute('aria-expanded', 'false');
   }
 
+  // Enter drückt: Vorschlag wählen – oder, wenn (noch) keiner in der Liste steht,
+  // die Eingabe direkt als Ort behandeln und dorthin springen.
+  function pickFromInput() {
+    if (sugIdx >= 0 && sugList[sugIdx]) { pickSuggest(sugIdx); return; }
+    if (sugList.length) { pickSuggest(0); return; }
+    const q = searchInput.value.trim();
+    if (!q) return;
+    const rows = suggestRows(q);
+    if (rows.length) { sugList = rows; sugIdx = 0; paintSuggest(); pickSuggest(0); return; }
+    // Nichts in der Vorschlagsliste: trotzdem versuchen, den Text als Ort zu finden
+    const places = searchPlaces(q);
+    if (places.length) { goToCity(places[0].idx); return; }
+    const needle = q.toLowerCase();
+    for (let i = 0; i < ALL_PLACES.length; i++) {
+      const p = ALL_PLACES[i];
+      if (p.name.toLowerCase().indexOf(needle) === 0) {
+        closeSuggest();
+        searchInput.value = p.name;
+        searchTerm = '';
+        map.flyTo([p.lat, p.lon], 17, { duration: 0.6 });
+        setTimeout(() => {
+          const item = currentItems.find((x) => x.p === p);
+          if (item) openItemPopup(item);
+        }, 650);
+        return;
+      }
+    }
+  }
+
   function pickSuggest(i) {
     const it = sugList[i];
     if (!it) return;
@@ -1046,9 +1076,7 @@
       paintSuggest();
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (sugIdx >= 0 && sugList[sugIdx]) pickSuggest(sugIdx);
-      else if (sugList.length) pickSuggest(0);
-      else if (searchTerm) { /* Suche in der Liste bleibt */ }
+      pickFromInput();
     } else if (e.key === 'Escape') {
       closeSuggest();
     }
