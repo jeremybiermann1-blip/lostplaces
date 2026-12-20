@@ -497,11 +497,6 @@
   // ================================================================== Zustand
   // Eigener Pane für die Ortsnamen: über den Kacheln, unter den Markern.
   // So kann kein Marker die Schrift überdecken (und umgekehrt).
-  if (typeof map.createPane === 'function') {
-    map.createPane('labelsPane');
-    const lp = map.getPane && map.getPane('labelsPane');
-    if (lp) { lp.style.zIndex = 450; lp.style.pointerEvents = 'none'; }
-  }
   const cityLabels = L.layerGroup().addTo(map);
   // Marker liegen auf einem Canvas-Layer: 28.000 DOM-Pins wären beim Zoomen viel zu
   // langsam, Kreise auf dem Canvas zeichnet Leaflet in einem Zug.
@@ -531,9 +526,6 @@
 
   function renderCityLabels() {
     cityLabels.clearLayers();
-    // Sicherheitsnetz: falls ein alter Name als DOM-Rest stehen geblieben ist
-    const pane = (typeof map.getPane === 'function') ? map.getPane('labelsPane') : null;
-    if (pane) { while (pane.firstChild) pane.removeChild(pane.firstChild); }
     const z = map.getZoom();
     const rule = labelRule(z);
     const bounds = map.getBounds().pad(0.25);
@@ -600,7 +592,6 @@
       placed++;
       const big = rule.big.indexOf(it.p.kind) !== -1;
       L.marker([it.p.lat, it.p.lon], {
-        pane: 'labelsPane',
         interactive: false,
         keyboard: false,
         icon: L.divIcon({
