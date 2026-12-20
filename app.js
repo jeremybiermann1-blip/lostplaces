@@ -355,6 +355,24 @@
     $$('[data-base]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.base === kind ? 'true' : 'false'));
   }
 
+  // Sanftes Springen: die Karte bleibt sichtbar, bis die neuen Kacheln da sind.
+  // (Beim flyTo über große Strecken war der Kartenbereich kurz leer/weiß.)
+  function jumpTo(lat, lon, zoom, duration) {
+    const wrap = document.querySelector('.mapwrap');
+    if (!wrap) { map.flyTo([lat, lon], zoom, { duration: duration || 0.7 }); return; }
+    // Nur abdecken, wenn wirklich weit gesprungen wird (Stadt → ganz Deutschland).
+    const from = map.getCenter();
+    const far = Math.abs(from.lat - lat) > 1.5 || Math.abs(from.lng - lon) > 2.5;
+    if (far) wrap.classList.add('loading');
+    const done = () => {
+      wrap.classList.remove('loading');
+    };
+    map.once('moveend', done);
+    map.flyTo([lat, lon], zoom, { duration: duration || 0.7 });
+    // Sicherheitsnetz: falls kein moveend kommt
+    setTimeout(done, 1800);
+  }
+
   // ================================================================== Zustand
   const cityLabels = L.layerGroup().addTo(map);
   // Marker liegen auf einem Canvas-Layer: 28.000 DOM-Pins wären beim Zoomen viel zu
@@ -1176,7 +1194,7 @@
     $('#chk-lpc').checked = $('#chk-uh').checked = $('#chk-mine').checked = true;
     paintChips();
     render();
-    map.flyTo([NATIONWIDE.lat, NATIONWIDE.lon], NATIONWIDE.zoom, { duration: 0.7 });
+    jumpTo(NATIONWIDE.lat, NATIONWIDE.lon, NATIONWIDE.zoom, 0.7);
   });
 
   // Standort
@@ -1233,7 +1251,7 @@
     if (idx === 'all') {
       activeCity = NATIONWIDE.name; activeCityName = null;
       render();
-      map.flyTo([NATIONWIDE.lat, NATIONWIDE.lon], NATIONWIDE.zoom, { duration: 0.7 });
+      jumpTo(NATIONWIDE.lat, NATIONWIDE.lon, NATIONWIDE.zoom, 0.7);
       closeCities();
       return;
     }
@@ -1243,7 +1261,7 @@
     activeCityName = p.name;
     render();
     const zoom = p.kind === 'city' ? 12 : p.kind === 'town' ? 13 : 14;
-    map.flyTo([p.lat, p.lon], zoom, { duration: 0.7 });
+    jumpTo(p.lat, p.lon, zoom, 0.7);
     closeCities();
   }
 
