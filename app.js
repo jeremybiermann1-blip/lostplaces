@@ -421,13 +421,25 @@
       return false;
     };
 
+    // Namen, die es in derselben Ansicht schon gibt, werden nicht ein zweites Mal
+    // gezeichnet – auch nicht mit Zusatz wie „bei Berlin“ oder „am Main“.
+    const baseName = (n) => String(n).toLowerCase()
+      .replace(/\s*\(.*\)\s*$/, '')
+      .replace(/\s+(?:am|an der|bei|b\.|ob|i\.|in der|v\.|a\.)\s+.*$/, '')
+      .replace(/\s*[-–]\s*.*$/, '')
+      .trim();
+    const takenBase = Object.create(null);
+
     let placed = 0;
     for (let i = 0; i < pts.length && placed < Math.min(rule.max, maxLabels); i++) {
       const it = pts[i];
       const rect = { x: it.pt.x - it.w / 2, y: it.pt.y - it.h / 2, w: it.w, h: it.h };
-      if (overlaps(rect) || nameConflict(it.nm)) continue;
+      const base = baseName(it.nm);
+      // Gleicher Name (auch in Schreibvarianten) schon da? Dann weg damit.
+      if (overlaps(rect) || nameConflict(it.nm) || takenBase[base]) continue;
       taken.push(rect);
       shownNames.push(it.nm.toLowerCase());
+      takenBase[base] = 1;
       placed++;
       const big = rule.big.indexOf(it.p.kind) !== -1;
       L.marker([it.p.lat, it.p.lon], {
@@ -679,6 +691,68 @@
   });
 
   // ================================================================== Popup
+  // Info zum Ort: was man wissen muss (Gefahren) und wie er entstanden ist.
+  // Wo die Quelle einen Text liefert, wird er gelesen; fehlt er, steht dort ein
+  // ehrlicher Hinweis statt erfundener Angaben.
+  const DANGER_RULES = [
+    { re: /kamera|überwach|video|cctv|alarm/i, txt: 'Kameraüberwachung möglich' },
+    { re: /wächter|wachmann|security|bewach|hund/i, txt: 'Wachdienst oder Hunde' },
+    { re: /zaun|abgesperrt|abgeriegelt|verschlossen|tor/i, txt: 'Zaun oder verschlossenes Tor' },
+    { re: /baufällig|einsturz|marode|einsturzgefahr|brüchig|morsch/i, txt: 'Baufällig – Einsturzgefahr' },
+    { re: /asbest|schimmel|gift|chemie|öl|fäkal/i, txt: 'Schadstoffe möglich' },
+    { re: /betret|verboten|illegal|polizei|anzeige|hausfrieden/i, txt: 'Betreten untersagt' },
+    { re: /nachbar|anwohner|wohngebiet|dichte bebauung/i, txt: 'Gut einsehbar / Anwohner' },
+    { re: /lebensgefahr|gefährlich|sturz|absturz|tiefe|schacht/i, txt: 'Gefährliche Stellen (Schächte, Abstürze)' }
+  ];
+
+  function dangerInfo(p) {
+    const text = p.note || '';
+    const hits = [];
+    DANGER_RULES.forEach((r) => { if (r.re.test(text) && hits.indexOf(r.txt) === -1) hits.push(r.txt); });
+    if (hits.length) return { items: hits, guessed: false };
+    // Nichts im Text: allgemeine Angaben je Art des Ortes (als Hinweis, nicht als Fakt)
+    const byCat = {
+      ruine: 'Baufällige Bausubstanz, Stolperfallen',
+      bunker: 'Dunkle Räume, schlechte Luft',
+      industrie: 'Verfallene Böden, Schächte',
+      verkehr: 'Gleise und Anlagen – Vorsicht',
+      'gelände': 'Unwegsames Gelände',
+      sonstiges: 'Verfallenes Bauwerk'
+    };
+    return { items: [byCat[p.cat] || 'Verfallenes Bauwerk'], guessed: true };
+  }
+
+  function storyInfo(p) {
+    const note = (p.note || '').trim();
+    const year = note.match(/\b(1[89]\d\d|20[0-2]\d)\b/);
+    const built = note.match(/\b(?:erbaut|gebaut|errichtet|entstanden|eröffnet|gegründet)\b[^.]{0,60}/i);
+    const why = note.match(/\b(?:geschlossen|aufgegeben|stillgelegt|verlassen|leerstehend|aufgelöst|verfallen)\b[^.]{0,80}/i);
+    if (built || why) {
+      return { text: [built ? built[0] : '', why ? why[0] : ''].filter(Boolean).join('. ').trim(), guessed: false };
+    }
+    if (note) return { text: note.slice(0, 220), guessed: false };
+    return { text: 'Zur Geschichte ist bei dieser Quelle nichts hinterlegt.', guessed: true };
+  }
+
+  function infoBlocks(p) {
+    const d = dangerInfo(p);
+    const st = storyInfo(p);
+    const li = (arr) => arr.map((t) => '<li>' + esc(t) + '</li>').join('');
+    return (
+      '<div class="pp-info">' +
+        '<section class="pp-info-box pp-danger">' +
+          '<h4>Aufpassen</h4>' +
+          '<ul>' + li(d.items) + '</ul>' +
+          (d.guessed ? '<small class="pp-guess">Allgemeiner Hinweis – keine Angabe der Quelle</small>' : '') +
+        '</section>' +
+        '<section class="pp-info-box pp-story">' +
+          '<h4>Geschichte</h4>' +
+          (st.guessed ? '<p class="pp-guess">' + esc(st.text) + '</p>' : '<p>' + esc(st.text) + '</p>') +
+        '</section>' +
+      '</div>'
+    );
+  }
+
   function popupHtml(p, mine) {
     const c = catOf(p.cat);
     const mapsUrl = 'https://www.openstreetmap.org/?mlat=' + p.lat + '&mlon=' + p.lon + '#map=19/' + p.lat + '/' + p.lon;
@@ -709,7 +783,7 @@
         '</div>' +
         '<strong class="pp-name">' + esc(p.name) + '</strong>' +
         (where ? '<div class="pp-where">' + esc(where) + '</div>' : '') +
-        (p.note ? '<p class="pp-note">' + esc(p.note) + '</p>' : '') +
+        infoBlocks(p) +
         (p.rating > 0
           ? '<div class="pp-meta"><span class="star">★ ' + p.rating.toFixed(1) + '</span><span>' + p.nratings + ' Bewertungen</span></div>'
           : '') +
