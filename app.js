@@ -75,6 +75,96 @@
     own = [];
   }
 
+  // ---------- Fotos (IndexedDB: Bilder sind zu groß für localStorage) ----------
+  const PHOTO_DB = 'lostplaces-photos';
+  const PHOTO_STORE = 'photos';
+  let photoDB = null;
+  function openPhotoDB() {
+    return new Promise((resolve) => {
+      if (photoDB) { resolve(photoDB); return; }
+      if (!window.indexedDB) { resolve(null); return; }
+      try {
+        const req = indexedDB.open(PHOTO_DB, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(PHOTO_STORE)) {
+            const st = db.createObjectStore(PHOTO_STORE, { keyPath: 'id' });
+            st.createIndex('place', 'place', { unique: false });
+          }
+        };
+        req.onsuccess = () => { photoDB = req.result; resolve(photoDB); };
+        req.onerror = () => resolve(null);
+      } catch (e) { resolve(null); }
+    });
+  }
+  function photoTx(mode, fn) {
+    return openPhotoDB().then((db) => {
+      if (!db) return null;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(PHOTO_STORE, mode);
+          const store = tx.objectStore(PHOTO_STORE);
+          const out = fn(store);
+          tx.oncomplete = () => resolve(out && out.result !== undefined ? out.result : out);
+          tx.onerror = () => resolve(null);
+        } catch (e) { resolve(null); }
+      });
+    });
+  }
+  // Alle Fotos eines Ortes
+  function photosFor(p, mine) {
+    return photoTx('readonly', (store) => {
+      const idx = store.index('place');
+      return idx.getAll(placeKey(p, mine));
+    }).then((rows) => (rows || []).sort((a, b) => String(a.at).localeCompare(String(b.at))));
+  }
+  function addPhoto(p, mine, dataUrl, name) {
+    return photoTx('readwrite', (store) => {
+      store.put({
+        id: 'ph' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        place: placeKey(p, mine),
+        user: currentUser || '',
+        name: name || '',
+        data: dataUrl,
+        at: new Date().toISOString()
+      });
+    });
+  }
+  function removePhoto(id, p, mine) {
+    return photosFor(p, mine).then((rows) => {
+      const ph = rows.find((x) => x.id === id);
+      if (!ph) return false;
+      if (!currentUser || ph.user !== currentUser) return false;
+      return photoTx('readwrite', (store) => { store.delete(id); }).then(() => true);
+    });
+  }
+  // Bild auf max. 1200 px verkleinern und als JPEG speichern (klein genug, schnell genug)
+  function shrinkImage(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onerror = () => reject(new Error('Datei konnte nicht gelesen werden.'));
+      fr.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Das ist kein Bild.'));
+        img.onload = () => {
+          const max = 1200;
+          let w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+          if (w > max || h > max) {
+            const k = Math.min(max / w, max / h);
+            w = Math.round(w * k); h = Math.round(h * k);
+          }
+          const cv = document.createElement('canvas');
+          cv.width = w; cv.height = h;
+          cv.getContext('2d').drawImage(img, 0, 0, w, h);
+          try { resolve(cv.toDataURL('image/jpeg', 0.82)); }
+          catch (e) { reject(new Error('Bild konnte nicht verarbeitet werden.')); }
+        };
+        img.src = fr.result;
+      };
+      fr.readAsDataURL(file);
+    });
+  }
+
   // ---------- Kommentare ----------
   const COMMENTS_KEY = 'lostplaces.comments.v1';
   let comments = read(COMMENTS_KEY, []);
@@ -793,6 +883,18 @@
 
     const where = [p.city, (p.country && p.country !== 'Deutschland' && p.country !== p.city) ? p.country : '']
       .filter(Boolean).join(' · ');
+    const photoBox =
+      '<div class="ph-box">' +
+        '<div class="ph-head">' +
+          '<span class="cm-title">Fotos <span class="cm-count ph-count">0</span></span>' +
+          (loggedIn
+            ? '<label class="ph-add" title="Bild hinzufügen">＋ Bild' +
+                '<input type="file" accept="image/*" data-phinput="' + esc(key) + '" hidden>' +
+              '</label>'
+            : '<a href="#" class="ph-add" data-openlogin="1">＋ Bild</a>') +
+        '</div>' +
+        '<div class="ph-grid" data-phgrid="' + esc(key) + '"><span class="ph-empty">Lade die Fotos …</span></div>' +
+      '</div>';
     return (
       '<div class="pp" data-key="' + esc(key) + '">' +
         '<div class="pp-top">' +
@@ -801,6 +903,7 @@
         '</div>' +
         '<strong class="pp-name">' + esc(p.name) + '</strong>' +
         (where ? '<div class="pp-where">' + esc(where) + '</div>' : '') +
+        photoBox +
         infoBlocks(p) +
         (p.rating > 0
           ? '<div class="pp-meta"><span class="star">★ ' + p.rating.toFixed(1) + '</span><span>' + p.nratings + ' Bewertungen</span></div>'
@@ -845,11 +948,83 @@
     if (!found) return;
     open.setContent(popupHtml(found.p, found.mine));
     open.update();
+    const el2 = open.getElement && open.getElement();
+    fillGallery(el2 && el2.querySelector('.pp'), open);
+  }
+
+  // Galerie eines Ortes füllen (Bilder aus der IndexedDB)
+  function fillGallery(ppEl, popup) {
+    const grid = ppEl && ppEl.querySelector('[data-phgrid]');
+    if (!grid) return;
+    const key = grid.dataset.phgrid;
+    const found = findPlaceByKey(key);
+    if (!found) { grid.innerHTML = ''; return; }
+    photosFor(found.p, found.mine).then((rows) => {
+      if (!grid.isConnected) return;
+      const count = ppEl.querySelector('.ph-count');
+      if (count) count.textContent = String(rows.length);
+      if (!rows.length) {
+        grid.innerHTML = '<span class="ph-empty">Noch keine Fotos. ' + (currentUser ? 'Lade das erste hoch!' : 'Zum Hochladen anmelden.') + '</span>';
+        return;
+      }
+      grid.innerHTML = rows.map((ph) =>
+        '<figure class="ph-item">' +
+          '<img src="' + ph.data + '" alt="Foto von ' + esc(found.p.name) + '" loading="lazy">' +
+          '<figcaption>' + esc(ph.name || 'Foto') + '</figcaption>' +
+          (currentUser && ph.user === currentUser
+            ? '<button type="button" class="ph-del" data-phdel="' + esc(ph.id) + '" title="Foto löschen">×</button>'
+            : '') +
+        '</figure>'
+      ).join('');
+      grid.querySelectorAll('.ph-item img').forEach((im) => {
+        im.addEventListener('click', () => {
+          const lb = $('#lightbox');
+          if (!lb) return;
+          lb.querySelector('img').src = im.src;
+          lb.querySelector('img').alt = im.alt;
+          lb.hidden = false;
+        });
+      });
+      grid.querySelectorAll('[data-phdel]').forEach((b) => {
+        b.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          if (!confirm('Foto löschen?')) return;
+          removePhoto(b.dataset.phdel, found.p, found.mine).then((ok) => {
+            if (ok && popup) { popup.setContent(popupHtml(found.p, found.mine)); popup.update(); }
+          });
+        });
+      });
+    });
   }
 
   map.on('popupopen', (e) => {
     const el = e.popup.getElement();
     if (!el) return;
+
+    const ppEl = el.querySelector('.pp');
+    fillGallery(ppEl, e.popup);
+
+    const phInput = el.querySelector('[data-phinput]');
+    if (phInput) phInput.addEventListener('change', () => {
+      const file = phInput.files && phInput.files[0];
+      if (!file) return;
+      if (!/^image\//.test(file.type)) { alert('Bitte eine Bilddatei wählen.'); phInput.value = ''; return; }
+      const key = phInput.dataset.phinput;
+      const found = findPlaceByKey(key);
+      if (!found) return;
+      const grid = el.querySelector('[data-phgrid]');
+      if (grid) grid.innerHTML = '<span class="ph-empty">Bild wird geladen …</span>';
+      shrinkImage(file).then((dataUrl) => addPhoto(found.p, found.mine, dataUrl, file.name))
+        .then(() => {
+          phInput.value = '';
+          e.popup.setContent(popupHtml(found.p, found.mine));
+          e.popup.update();
+        })
+        .catch((err) => {
+          alert(err && err.message ? err.message : 'Bild konnte nicht geladen werden.');
+          fillGallery(ppEl, e.popup);
+        });
+    });
 
     const form = el.querySelector('form.cm-form');
     if (form) {
@@ -896,6 +1071,14 @@
       render();
     });
   });
+
+  (function lightbox() {
+    const lb = $('#lightbox');
+    if (!lb) return;
+    const close = () => { lb.hidden = true; lb.querySelector('img').src = ''; };
+    lb.addEventListener('click', (ev) => { if (ev.target === lb || ev.target.classList.contains('lb-close')) close(); });
+    document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !lb.hidden) close(); });
+  })();
 
   // ================================================================== Neuen Ort setzen
   const form = $('#add');
