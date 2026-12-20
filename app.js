@@ -87,6 +87,16 @@
     return { err: '', mail: key, code: code };
   }
 
+  // Code wirklich per Mail schicken (nur wenn MAIL_API gesetzt ist).
+  function sendCodeMail(mail, mode, code) {
+    if (!MAIL_API) return Promise.resolve({ ok: true, demo: true });
+    return fetch(MAIL_API.replace(/\/+$/, '') + '/request', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mail: mail, mode: mode, code: code })
+    }).then((r) => r.json().then((j) => ({ ok: r.ok && j && j.ok, error: (j && j.error) || '' })))
+      .catch(() => ({ ok: false, error: 'Der Mailversand ist gerade nicht erreichbar.' }));
+  }
+
   // Code prüfen und anmelden (Konto wird beim ersten Mal angelegt).
   function verifyCode(mail, code) {
     const key = normMail(mail);
@@ -167,6 +177,8 @@
   // belastet die Karte über Stripe. Hier steht nur die Adresse des Endpunkts.
   // Solange kein eigener Endpunkt eingetragen ist, läuft der Demo-Modus.
   const PAY_API = (window.LP_PAY_API || '').trim();
+  // Mail-Endpunkt für den Anmeldecode. Leer = Demo (Code steht im Fenster).
+  const MAIL_API = (window.LP_MAIL_API || '').trim();
   const PAY_DEV_KEY = 'lp_pay_dev';
 
   function digitsOnly(v) { return String(v || '').replace(/\D+/g, ''); }
@@ -2087,7 +2099,16 @@
     }
     $('#loginErr').textContent = '';
     $('#regErr').textContent = '';
-    showCodeStep(res.mail, res.code);
+    // Ohne Mail-Endpunkt: Code gleich anzeigen (Demo). Mit Endpunkt: schicken.
+    showCodeStep(res.mail, MAIL_API ? null : res.code);
+    sendCodeMail(res.mail, mode, res.code).then((r) => {
+      if (!r.ok) {
+        $('#codeErr').textContent = r.error || 'Die Mail konnte nicht verschickt werden.';
+        // Fallback: Code doch anzeigen, damit man nicht stecken bleibt.
+        const demo = $('#codeDemo');
+        if (demo) { demo.hidden = false; demo.innerHTML = 'Ersatzweise: <b>' + res.code + '</b>'; }
+      }
+    });
   }
 
   $('#formLogin').addEventListener('submit', (e) => {
