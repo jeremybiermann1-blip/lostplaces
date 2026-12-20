@@ -1,0 +1,24 @@
+{
+  "name": "lostplaces",
+  "version": "1.0.0",
+  "description": "Interaktive Karte mit Lost Places aus zwei Quellen, eigenen Orten, Kommentaren und Ortsnamen.",
+  "main": "app.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev": "python3 -m http.server 8080"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jeremybiermann1-blip/lostplaces.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/jeremybiermann1-blip/lostplaces/issues"
+  },
+  "homepage": "https://github.com/jeremybiermann1-blip/lostplaces#readme",
+  "dependencies": {
+    "@vercel/analytics": "^2.0.1"
+  }
+}
