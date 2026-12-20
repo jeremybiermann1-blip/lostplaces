@@ -495,6 +495,13 @@
   }
 
   // ================================================================== Zustand
+  // Eigener Pane für die Ortsnamen: über den Kacheln, unter den Markern.
+  // So kann kein Marker die Schrift überdecken (und umgekehrt).
+  if (typeof map.createPane === 'function') {
+    map.createPane('labelsPane');
+    const lp = map.getPane && map.getPane('labelsPane');
+    if (lp) { lp.style.zIndex = 450; lp.style.pointerEvents = 'none'; }
+  }
   const cityLabels = L.layerGroup().addTo(map);
   // Marker liegen auf einem Canvas-Layer: 28.000 DOM-Pins wären beim Zoomen viel zu
   // langsam, Kreise auf dem Canvas zeichnet Leaflet in einem Zug.
@@ -590,6 +597,7 @@
       placed++;
       const big = rule.big.indexOf(it.p.kind) !== -1;
       L.marker([it.p.lat, it.p.lon], {
+        pane: 'labelsPane',
         interactive: false,
         keyboard: false,
         icon: L.divIcon({
@@ -744,10 +752,6 @@
       });
     };
 
-    // Während eines laufenden Zoom-Flugs nichts neu bauen: das ist der zweite
-    // Grund fürs Ruckeln (draw + flyTo gleichzeitig).
-    if (map._animatingZoom) { listSig = sig; return; }
-
     if (!useCluster) {
       const view2 = map.getBounds().pad(0.2);
       renderPins(visible.filter((x) => view2.contains([x.p.lat, x.p.lon])));
@@ -780,14 +784,13 @@
           title: arr.length + (arr.length === 1 ? ' Ort' : ' Orte') + ' – klicken zum Hineinzoomen',
           keyboard: true
         });
-        m.on('click', () => {
-          // Klick auf den Cluster: die Zahl geht weg, die Karte zoomt hinein.
+        m.on('click', (ev) => {
+          // Klick auf den Cluster: die Karte zoomt hinein, die Zahl verschwindet.
+          if (ev && ev.originalEvent && L.DomEvent) L.DomEvent.stopPropagation(ev.originalEvent);
           const next = Math.min(17, z + (z <= 10 ? 2 : 1));
-          // Erst die Stufe setzen, dann zeichnen: so verschwindet die Zahl sofort,
-          // und der weiche Zoom startet von der neuen Stufe aus.
-          map.setZoom(next, { animate: false });
-          render();
           map.flyTo([lat, lon], next, { duration: 0.35 });
+          // Sicherheitsnetz: falls das moveend nicht kommt, trotzdem neu zeichnen
+          setTimeout(() => { if (map.getZoom() >= next) render(); }, 500);
         });
         m.addTo(markerLayer);
       });
