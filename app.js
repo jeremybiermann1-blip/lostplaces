@@ -505,36 +505,22 @@
     'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     { maxZoom: 20, maxNativeZoom: 19, attribution: 'Luftbild © Esri, Maxar, Earthstar Geographics' }
   );
-  // Grundkarte ohne eingebrannte Ortsnamen: die OSM-Standardkachel beschriftet
-  // Städte selbst – zusammen mit unseren Namen stand jeder Ort doppelt da.
-  // Carto „Positron“ (labels aus, nur Linien/Flächen) liefert genau das.
-  const streetLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}{r}.png', {
-    subdomains: 'abcd', maxZoom: 20, maxNativeZoom: 19,
-    attribution: '© OpenStreetMap-Mitwirkende (ODbL) · Carto'
-  });
-
-  const osmFallback = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  // Grundkarte: OpenStreetMap-Standardkachel. Sie beschriftet Städte selbst –
+  // deshalb zeichnen wir unsere eigenen Namen NICHT zusätzlich (siehe unten).
+  const streetLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 20, maxNativeZoom: 19, attribution: '© OpenStreetMap-Mitwirkende (ODbL)'
   });
-  let usingFallback = false;
-  streetLayer.on('tileerror', () => {
-    if (usingFallback) return;
-    usingFallback = true;
-    streetLayer.remove();
-    osmFallback.addTo(map);
-  });
+
   streetLayer.addTo(map);
   let baseKind = 'street';
 
   function setBase(kind) {
     baseKind = kind;
-    if (kind === 'sat') { map.removeLayer(streetLayer); map.removeLayer(osmFallback); satLayer.addTo(map); }
-    else {
-      map.removeLayer(satLayer);
-      if (usingFallback) osmFallback.addTo(map); else streetLayer.addTo(map);
-    }
+    if (kind === 'sat') { map.removeLayer(streetLayer); satLayer.addTo(map); }
+    else { map.removeLayer(satLayer); streetLayer.addTo(map); }
     if (document.body && document.body.classList) document.body.classList.toggle('sat', kind === 'sat');
     $$('[data-base]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.base === kind ? 'true' : 'false'));
+    renderCityLabels();
   }
 
   // Sanftes Springen: die Karte bleibt sichtbar, bis die neuen Kacheln da sind.
@@ -601,11 +587,9 @@
     }
   })();
 
-  function renderCityLabels() {
-    cityLabels.clearLayers();
-    // Alle alten Namens-Elemente aus dem DOM entfernen: Leaflet räumt sie erst
-    // beim nächsten Frame weg, bei schnellem Zoomen blieben Reste stehen – und
-    // genau die standen dann als zweiter (fetter) Name neben dem neuen.
+  // Alle Namens-Elemente aus dem DOM räumen (Leaflet räumt erst im nächsten
+  // Frame weg – Reste blieben als zweiter Name stehen).
+  function clearLabelDom() {
     const boxes = document.querySelectorAll('.leaflet-container .city-label');
     for (let b = 0; b < boxes.length; b++) {
       const el = boxes[b];
@@ -616,6 +600,14 @@
       const el = stray[b];
       if (el.parentNode) el.parentNode.removeChild(el);
     }
+  }
+
+  function renderCityLabels() {
+    cityLabels.clearLayers();
+    // In der OSM-Grundkarte stehen die Ortsnamen schon in der Kachel – eigene
+    // Namen würden sie doppeln. Nur im Luftbild (ohne Beschriftung) zeichnen wir.
+    if (baseKind !== 'sat') { clearLabelDom(); return; }
+    clearLabelDom();
     const z = map.getZoom();
     const rule = labelRule(z);
     const bounds = map.getBounds().pad(0.25);
