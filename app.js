@@ -284,6 +284,7 @@
   }
   PLACES.forEach((p, i) => {
     p.idx = i;
+    p.krank = KIND_RANK[p.kind] === undefined ? 3 : KIND_RANK[p.kind];
     if (!p.land) {
       const l = landOf(p.lat, p.lon);
       if (l) p.land = l;
@@ -340,6 +341,33 @@
 
   PLACES.forEach((p) => { p.search = (p.name + ' ' + (p.land || '')).toLowerCase(); });
 
+  // ---- Gleichnamige Orte: pro Name bleibt nur der wichtigste stehen ----
+  // In OpenStreetMap heißt fast jedes Dorf „Hausen“, „Steinbach“ oder „Roth“ – und es
+  // gibt Städte gleichen Namens. Auf der Karte und in der Liste soll jeder Name
+  // aber nur einmal auftauchen (sonst steht z. B. „Münster“ zehnmal da).
+  // Behalten wird der größte Ort des Namens (Stadt vor Gemeinde vor Dorf).
+  // Die Einträge werden nicht gelöscht, nur als „hidden“ markiert: die Suche nach
+  // „Münster (Westf)“ findet weiterhin den richtigen, der Name steht dann einmal da.
+  (function hideDuplicateNames() {
+    const rankOf = (k) => (k === 'city' ? 0 : k === 'town' ? 1 : k === 'village' ? 2 : 3);
+    // „Burg - Bórk“ und „Burg“ sind derselbe Name: der Zusatz wird beim Vergleichen
+    // genauso entfernt wie bei der Karte (display).
+    const normName = (p) => String(p.display || p.name || '').toLowerCase().replace(/\s*\(.*\)\s*$/, '').trim();
+    const groups = new Map();
+    PLACES.forEach((p) => {
+      const k = normName(p);
+      if (!k) return;
+      let g = groups.get(k);
+      if (!g) { g = []; groups.set(k, g); }
+      g.push(p);
+    });
+    groups.forEach((arr) => {
+      if (arr.length < 2) return;
+      arr.sort((a, b) => rankOf(a.kind) - rankOf(b.kind) || (b.pop || 0) - (a.pop || 0));
+      for (let i = 1; i < arr.length; i++) arr[i].hidden = true;
+    });
+  })();
+
   function searchPlaces(q) {
     const needle = q.trim().toLowerCase();
     if (!needle) return [];
@@ -348,6 +376,7 @@
     const seen = Object.create(null);
     for (let i = 0; i < PLACES.length; i++) {
       const p = PLACES[i];
+      if (p.hidden) continue;
       let ok = true;
       for (let j = 0; j < parts.length; j++) if (p.search.indexOf(parts[j]) === -1) { ok = false; break; }
       if (!ok) continue;
@@ -422,7 +451,9 @@
     fadeAnimation: false,
     markerZoomAnimation: false,
     updateWhenZooming: false,
-    zoomSnap: 0.5
+    zoomSnap: 1,
+    wheelDebounceTime: 40,
+    wheelPxPerZoomLevel: 120
   });
   L.control.zoom({ position: 'bottomright' }).addTo(map);
 
@@ -482,7 +513,7 @@
     { maxZoom: 6,  kinds: ['city'],              max: 60,   big: ['city'] },
     { maxZoom: 9,  kinds: ['city'],              max: 120,  big: ['city'] },
     { maxZoom: 11, kinds: ['city'],              max: 300,  big: ['city'] },
-    { maxZoom: 14, kinds: ['city', 'town'],      max: 600,  big: ['city', 'town'] },
+    { maxZoom: 12, kinds: ['city', 'town'],      max: 600,  big: ['city', 'town'] },
     { maxZoom: 16, kinds: ['city', 'town', 'village'], max: 900, big: ['city', 'town'] },
     { maxZoom: 99, kinds: ['city', 'town', 'village'], max: 1200, big: ['city'] }
   ];
@@ -502,6 +533,7 @@
     const pts = [];
     for (let i = 0; i < PLACES.length; i++) {
       const p = PLACES[i];
+      if (p.hidden) continue;
       if (rule.kinds.indexOf(p.kind) === -1) continue;
       if (!bounds.contains([p.lat, p.lon])) continue;
       const pt = map.latLngToContainerPoint([p.lat, p.lon]);
@@ -509,7 +541,14 @@
       const nm = p.display || p.name;
       pts.push({ p: p, pt: pt, nm: nm, w: nm.length * (p.kind === 'city' ? 7.4 : 6.4) + 8, h: p.kind === 'city' ? 14 : 12 });
     }
-    pts.sort((a, b) => KIND_RANK[a.p.kind] - KIND_RANK[b.p.kind] || a.nm.length - b.nm.length);
+    pts.sort((a, b) => {
+      const r = a.p.krank - b.p.krank;
+      if (r) return r;
+      // Bei gleicher Größe: der Ort näher an der Mitte bekommt den Namen
+      const da = Math.hypot(a.pt.x - size.x / 2, a.pt.y - size.y / 2);
+      const db = Math.hypot(b.pt.x - size.x / 2, b.pt.y - size.y / 2);
+      return da - db;
+    });
 
     const taken = [];
     const shownNames = [];
@@ -562,11 +601,27 @@
       }).addTo(cityLabels);
     }
   }
-  map.on('zoomend moveend', renderCityLabels);
-
-  // Nach dem Verschieben ebenfalls neu zeichnen (die Cluster hängen am Ausschnitt)
+  // Beim Ziehen nicht neu rechnen: sonst ruckelt die Karte bei jedem Mausschritt.
+  let dragging = false;
   let moveTimer = null;
+  let labelTimer = null;
+  function scheduleLabels() {
+    clearTimeout(labelTimer);
+    labelTimer = setTimeout(renderCityLabels, 90);
+  }
+  map.on('dragstart', () => { dragging = true; });
+  map.on('dragend', () => { dragging = false; });
+  map.on('zoomend', () => {
+    clearTimeout(labelTimer);
+    labelTimer = setTimeout(renderCityLabels, 60);
+  });
   map.on('moveend', () => {
+    if (dragging) return;
+    clearTimeout(labelTimer);
+    labelTimer = setTimeout(renderCityLabels, 200);
+  });
+  map.on('moveend', () => {
+    if (dragging) return;
     clearTimeout(moveTimer);
     moveTimer = setTimeout(() => {
       if (!document.getElementById('app').hidden) render();
@@ -600,7 +655,7 @@
     return 15;
   }
   function clusterLabel(n, z) {
-    if (z >= 13) return '';                       // Zahl verschwindet beim Reinzoomen
+    if (z >= 12) return '';                       // Zahl verschwindet beim Reinzoomen
     if (n > 999) return Math.round(n / 1000) + 'k';
     return String(n);
   }
@@ -660,9 +715,9 @@
     // Clustering: je nach Zoom werden Pins zusammengefasst
     const z = map.getZoom();
     // Ab Zoom 15 wird nicht mehr gebündelt: dann stehen die einzelnen Punkte da.
-    const useCluster = visible.length > 400 && z < 15;
+    const useCluster = visible.length > 150 && z < 15;
     // Je weiter hinein, desto enger die Zellen: so werden die Cluster immer kleiner.
-    const cellSize = z <= 8 ? 90 : z <= 10 ? 64 : z <= 11 ? 52 : z <= 12 ? 40 : z <= 13 ? 30 : 22;
+    const cellSize = z <= 8 ? 110 : z <= 10 ? 78 : z <= 11 ? 60 : z <= 12 ? 46 : z <= 13 ? 34 : 24;
 
     // Je näher man kommt, desto kleiner werden die Punkte.
     const pinScale = z <= 9 ? 1.25 : z <= 12 ? 1.1 : z <= 14 ? 1 : 0.85;
@@ -688,6 +743,10 @@
         m.addTo(markerLayer);
       });
     };
+
+    // Während eines laufenden Zoom-Flugs nichts neu bauen: das ist der zweite
+    // Grund fürs Ruckeln (draw + flyTo gleichzeitig).
+    if (map._animatingZoom) { listSig = sig; return; }
 
     if (!useCluster) {
       const view2 = map.getBounds().pad(0.2);
@@ -728,7 +787,7 @@
           // und der weiche Zoom startet von der neuen Stufe aus.
           map.setZoom(next, { animate: false });
           render();
-          map.flyTo([lat, lon], next, { duration: 0.3 });
+          map.flyTo([lat, lon], next, { duration: 0.35 });
         });
         m.addTo(markerLayer);
       });
@@ -738,6 +797,7 @@
     if (listDirty) renderList(visible);
     $('#count').textContent = visible.length.toLocaleString('de-DE') + (visible.length === 1 ? ' Ort' : ' Orte');
     $('#cityLabel').textContent = activeCity;
+    scheduleLabels();
   }
 
   function renderList(visible) {
@@ -760,14 +820,21 @@
       const shown = rows.slice(0, LIMIT);
       const cmCount = {};
       comments.forEach((cm) => { cmCount[cm.place] = (cmCount[cm.place] || 0) + 1; });
+      let lastCity = null;
+      const cityTotal = {};
+      rows.forEach((x) => { const c0 = cityOf(x.p); cityTotal[c0] = (cityTotal[c0] || 0) + 1; });
       list.innerHTML = shown.map((x) => {
         const c = catOf(x.p.cat);
         const where = cityOf(x.p);
         const k = placeKey(x.p, x.mine);
         const cc = cmCount[k] || 0;
-        return '<li><button type="button" class="row" data-lat="' + x.p.lat + '" data-lon="' + x.p.lon + '" data-key="' + esc(k) + '">' +
+        const head = where !== lastCity
+          ? '<li class="group"><span class="group-name">' + esc(where) + '</span><span class="group-count">' + (cityTotal[where] || 0) + '</span></li>'
+          : '';
+        lastCity = where;
+        return head + '<li><button type="button" class="row" data-lat="' + x.p.lat + '" data-lon="' + x.p.lon + '" data-key="' + esc(k) + '">' +
           '<span class="cat-ico" style="color:' + c.color + '">' + catIcon(x.p.cat, 15) + '</span>' +
-          '<span class="row-txt"><b>' + esc(x.p.name) + '</b><small>' + esc(c.label) + ' · ' + esc(where) + (x.mine ? ' · dein Ort' : '') + '</small></span>' +
+          '<span class="row-txt"><b>' + esc(x.p.name) + '</b><small>' + esc(c.label) + (where && where !== 'Ohne Ort' ? ' · ' + esc(where) : '') + (x.mine ? ' · dein Ort' : '') + '</small></span>' +
           (cc ? '<span class="cm-badge" title="' + cc + ' Kommentar' + (cc === 1 ? '' : 'e') + '">💬 ' + cc + '</span>' : '') +
           '<span class="src-dot">' + (x.mine ? 'dein' : esc(x.src === 'lpc' ? 'LPC' : 'UH')) + '</span>' +
           '<span class="go">›</span>' +
@@ -785,8 +852,8 @@
     if (!b) return;
     const lat = +b.dataset.lat, lon = +b.dataset.lon;
     const key = b.dataset.key;
-    map.flyTo([lat, lon], Math.max(map.getZoom(), 16), { duration: 0.6 });
-    setTimeout(() => {
+    map.flyTo([lat, lon], Math.max(map.getZoom(), 16), { duration: 0.55 });
+    map.once('moveend', () => {
       const item = currentItems.find((x) => placeKey(x.p, x.mine) === key);
       if (!item) return;
       const m = L.circleMarker([item.p.lat, item.p.lon], {
@@ -795,7 +862,7 @@
       });
       m.addTo(markerLayer);
       m.bindPopup(popupHtml(item.p, item.mine)).openPopup();
-    }, 700);
+    });
   });
 
   // ================================================================== Popup
@@ -1145,8 +1212,8 @@
     stopPlacing();
     form.hidden = true;
     form.reset();
-    map.flyTo([lat, lon], 17, { duration: 0.6 });
-    setTimeout(() => {
+    map.flyTo([lat, lon], 17, { duration: 0.5 });
+    map.once('moveend', () => {
       const item = currentItems.find((x) => x.mine && x.p.lat === lat && x.p.lon === lon);
       if (!item) return;
       const m = L.circleMarker([lat, lon], {
@@ -1155,7 +1222,7 @@
       });
       m.addTo(markerLayer);
       m.bindPopup(popupHtml(item.p, true)).openPopup();
-    }, 700);
+    });
   });
 
   // Legende mit den Kategorie-Zeichen füllen
@@ -1287,10 +1354,10 @@
         searchInput.value = p.name;
         searchTerm = '';
         map.flyTo([p.lat, p.lon], 17, { duration: 0.6 });
-        setTimeout(() => {
+        map.once('moveend', () => {
           const item = currentItems.find((x) => x.p === p);
           if (item) openItemPopup(item);
-        }, 650);
+        });
         return;
       }
     }
@@ -1306,10 +1373,10 @@
       searchInput.value = p.name;
       searchTerm = '';
       map.flyTo([p.lat, p.lon], 17, { duration: 0.6 });
-      setTimeout(() => {
+      map.once('moveend', () => {
         const item = currentItems.find((x) => x.p === p);
         if (item) openItemPopup(item);
-      }, 650);
+      });
       return;
     }
     // Ort: Karte auf die Stadt, Liste auf die Stadt gefiltert
@@ -1507,7 +1574,6 @@
     refreshUserUI();
     own = read(placesKey(), []);
     render();
-    renderCityLabels();
     setTimeout(() => map.invalidateSize(), 60);
   }
   function openHome() {
