@@ -44,6 +44,17 @@ Ist `LP_PAY_API` leer, läuft der **Demo-Modus**: Die Kartenfelder werden geprü
 (Luhn, Ablaufdatum, CVC, PLZ), es wird aber **kein Geld belastet** – der Zugang
 wird nur lokal im Browser vermerkt.
 
+## Anmeldung per E-Mail-Code
+
+Es gibt keinen Namen und kein Passwort mehr: E-Mail eingeben, „Code schicken",
+6-stelligen Code eingeben – das Konto ist angelegt und man ist angemeldet.
+Der Code gilt 15 Minuten und nur einmal.
+
+Im **Demo-Betrieb** (kein Server) wird keine Mail verschickt – der Code steht
+dann direkt im Anmeldefenster als „Demo-Code: 123456". Für echten Mailversand
+braucht es einen kleinen Endpunkt (z. B. Cloudflare Worker mit Mail-API), der
+den Code erzeugt, per Mail schickt und beim Prüfen bestätigt.
+
 ## Hinweis
 
 Die Anmeldung und die eigenen Orte werden nur im Browser (localStorage) gespeichert – es gibt kein Backend.
