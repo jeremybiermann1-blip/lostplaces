@@ -526,6 +526,13 @@
 
   function renderCityLabels() {
     cityLabels.clearLayers();
+    // Alle alten Namens-Elemente aus dem DOM entfernen (Leaflet räumt sie sonst
+    // erst beim nächsten Frame weg – bei schnellem Zoomen blieben Reste stehen).
+    const boxes = document.querySelectorAll('.leaflet-container .city-label');
+    for (let b = 0; b < boxes.length; b++) {
+      const el = boxes[b];
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }
     const z = map.getZoom();
     const rule = labelRule(z);
     const bounds = map.getBounds().pad(0.25);
@@ -561,8 +568,10 @@
       }
       return false;
     };
+    const fold = (s) => String(s).toLowerCase()
+      .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
     const nameConflict = (n) => {
-      const ln = n.toLowerCase();
+      const ln = fold(n);
       for (let i = 0; i < shownNames.length; i++) {
         const o = shownNames[i];
         if (o === ln || o.indexOf(ln) !== -1 || ln.indexOf(o) !== -1) return true;
@@ -572,7 +581,7 @@
 
     // Namen, die es in derselben Ansicht schon gibt, werden nicht ein zweites Mal
     // gezeichnet – auch nicht mit Zusatz wie „bei Berlin“ oder „am Main“.
-    const baseName = (n) => String(n).toLowerCase()
+    const baseName = (n) => fold(String(n))
       .replace(/\s*\(.*\)\s*$/, '')
       .replace(/\s+(?:am|an der|bei|b\.|ob|i\.|in der|v\.|a\.)\s+.*$/, '')
       .replace(/\s*[-–]\s*.*$/, '')
@@ -587,7 +596,7 @@
       // Gleicher Name (auch in Schreibvarianten) schon da? Dann weg damit.
       if (overlaps(rect) || nameConflict(it.nm) || takenBase[base]) continue;
       taken.push(rect);
-      shownNames.push(it.nm.toLowerCase());
+      shownNames.push(fold(it.nm));
       takenBase[base] = 1;
       placed++;
       const big = rule.big.indexOf(it.p.kind) !== -1;
