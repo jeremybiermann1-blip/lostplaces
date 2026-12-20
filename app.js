@@ -731,7 +731,7 @@
       return { text: [built ? built[0] : '', why ? why[0] : ''].filter(Boolean).join('. ').trim(), guessed: false };
     }
     if (note) return { text: note.slice(0, 220), guessed: false };
-    return { text: 'Zur Geschichte ist bei dieser Quelle nichts hinterlegt.', guessed: true };
+    return { text: 'Keine Angaben zur Entstehung oder Stilllegung in der Quelle.', guessed: true };
   }
 
   function infoBlocks(p) {
