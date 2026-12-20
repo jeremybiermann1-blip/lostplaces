@@ -454,13 +454,13 @@
     const from = map.getCenter();
     const far = Math.abs(from.lat - lat) > 1.5 || Math.abs(from.lng - lon) > 2.5;
     if (far) wrap.classList.add('loading');
-    const done = () => {
-      wrap.classList.remove('loading');
-    };
+    const done = () => { wrap.classList.remove('loading'); };
     map.once('moveend', done);
+    map.once('zoomend', done);
     map.flyTo([lat, lon], zoom, { duration: duration || 0.7 });
     // Sicherheitsnetz: falls kein moveend kommt
-    setTimeout(done, 1800);
+    setTimeout(done, 2500);
+    setTimeout(done, 6000);
   }
 
   // ================================================================== Zustand
