@@ -46,29 +46,52 @@
     if (!write(placesKey(), own)) alert('Speichern nicht möglich (Speicher voll oder privater Modus).');
   };
 
-  function login(name, pass) {
-    const key = normName(name);
-    const u = users[key];
-    if (!u) return 'Kein Konto mit diesem Namen auf diesem Gerät.';
-    if (u.pass !== hashPass(pass)) return 'Passwort stimmt nicht.';
-    currentUser = key;
-    write(SESSION_KEY, { name: key });
-    own = read(placesKey(), []);
-    return '';
+  // ---------- Anmeldung per E-Mail-Code ----------
+  // Kein Name, kein Passwort: E-Mail eingeben, 6-stelligen Code bekommen,
+  // Code eingeben – fertig. Der Code gilt 15 Minuten und nur einmal.
+  const normMail = (s) => String(s || '').trim().toLowerCase();
+  function mailOk(m) { return /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(m); }
+  const CODE_TTL = 15 * 60 * 1000;
+
+  function newCode() {
+    let n = '';
+    if (window.crypto && crypto.getRandomValues) {
+      const a = new Uint32Array(1); crypto.getRandomValues(a);
+      n = String(100000 + (a[0] % 900000));
+    } else {
+      n = String(100000 + Math.floor(Math.random() * 900000));
+    }
+    return n;
   }
-  function register(name, pass, pass2) {
-    const key = normName(name);
-    if (key.length < 2) return 'Bitte gib einen Namen mit mindestens 2 Zeichen ein.';
-    if (users[key]) return 'Dieser Name ist schon vergeben.';
-    if (pass.length < 6) return 'Das Passwort braucht mindestens 6 Zeichen.';
-    if (pass !== pass2) return 'Die Passwörter sind nicht gleich.';
-    users[key] = { pass: hashPass(pass), at: new Date().toISOString() };
+
+  // Code anfordern: legt den Code ab und „verschickt" ihn (Demo: zeigt ihn an).
+  function requestCode(mail) {
+    const key = normMail(mail);
+    if (!mailOk(key)) return { err: 'Bitte gib eine gültige E-Mail-Adresse ein.' };
+    const code = newCode();
+    pendingLogin = { mail: key, code: code, until: Date.now() + CODE_TTL };
+    return { err: '', mail: key, code: code };
+  }
+
+  // Code prüfen und anmelden (Konto wird beim ersten Mal angelegt).
+  function verifyCode(mail, code) {
+    const key = normMail(mail);
+    const c = String(code || '').replace(/\D+/g, '');
+    if (!pendingLogin || pendingLogin.mail !== key) return 'Bitte zuerst einen Code anfordern.';
+    if (Date.now() > pendingLogin.until) return 'Der Code ist abgelaufen. Bitte einen neuen anfordern.';
+    if (c !== pendingLogin.code) return 'Der Code stimmt nicht.';
+    if (!users[key]) users[key] = { mail: key, at: new Date().toISOString(), display: key.split('@')[0] };
+    else users[key].mail = key;
     write(USERS_KEY, users);
     currentUser = key;
     write(SESSION_KEY, { name: key });
+    pendingLogin = null;
     own = read(placesKey(), []);
     return '';
   }
+
+  let pendingLogin = null;   // { mail, code, until } – gilt nur im Speicher
+  let pendingMode = 'register';  // 'register' oder 'login'
   function logout() {
     currentUser = null;
     localStorage.removeItem(SESSION_KEY);
@@ -1981,10 +2004,15 @@
     $('#tabRegister').setAttribute('aria-selected', isLogin ? 'false' : 'true');
     $('#formLogin').hidden = !isLogin;
     $('#formRegister').hidden = isLogin;
+    const fc = $('#formCode');
+    if (fc) fc.hidden = true;
     $('#authTitle').textContent = isLogin ? 'Anmelden' : 'Konto erstellen';
     $('#loginErr').textContent = '';
     $('#regErr').textContent = '';
-    (isLogin ? $('#loginName') : $('#regName')).focus();
+    const demo = $('#codeDemo');
+    if (demo) { demo.hidden = true; demo.textContent = ''; }
+    const f = isLogin ? $('#loginName') : $('#regEmail');
+    if (f) f.focus();
   }
   function openAuth(tab) {
     lastFocus = document.activeElement;
@@ -2012,27 +2040,66 @@
     else if (e.key === 'Escape' && !citiesEl.hidden) closeCities();
   });
 
+  // Code-Schritt zeigen
+  function showCodeStep(mail, code) {
+    $('#formLogin').hidden = true;
+    $('#formRegister').hidden = true;
+    $('#formCode').hidden = false;
+    $('#authTitle').textContent = 'Code eingeben';
+    $('#codeMail').textContent = mail;
+    $('#regCode').value = '';
+    $('#codeErr').textContent = '';
+    const demo = $('#codeDemo');
+    if (demo) {
+      if (code) { demo.hidden = false; demo.innerHTML = 'Demo-Code: <b>' + code + '</b>'; }
+      else { demo.hidden = true; demo.textContent = ''; }
+    }
+    const ci = $('#regCode');
+    if (ci) ci.focus();
+  }
+
+  function askCode(mail, mode) {
+    pendingMode = mode;
+    const res = requestCode(mail);
+    if (res.err) {
+      (mode === 'login' ? $('#loginErr') : $('#regErr')).textContent = res.err;
+      return;
+    }
+    $('#loginErr').textContent = '';
+    $('#regErr').textContent = '';
+    showCodeStep(res.mail, res.code);
+  }
+
   $('#formLogin').addEventListener('submit', (e) => {
     e.preventDefault();
-    const err = login($('#loginName').value, $('#loginPass').value);
-    if (err) { $('#loginErr').textContent = err; return; }
-    $('#formLogin').reset();
+    askCode($('#loginName').value, 'login');
+  });
+
+  $('#formRegister').addEventListener('submit', (e) => {
+    e.preventDefault();
+    askCode($('#regEmail').value, 'register');
+  });
+
+  $('#formCode').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const err = verifyCode(pendingLogin && pendingLogin.mail, $('#regCode').value);
+    if (err) { $('#codeErr').textContent = err; return; }
+    $('#formCode').hidden = true;
+    $('#formLogin').hidden = true;
+    $('#formRegister').hidden = true;
+    $('#formCode').reset();
+    const demo = $('#codeDemo');
+    if (demo) { demo.hidden = true; demo.textContent = ''; }
     closeAuth();
     refreshUserUI();
     if (!app.hidden) { own = read(placesKey(), []); render(); refreshOpenPopup(); }
   });
 
-  $('#formRegister').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const name = $('#regName').value;
-    const err = register(name, $('#regPass').value, $('#regPass2').value);
-    if (err) { $('#regErr').textContent = err; return; }
-    users[currentUser].display = name.trim();
-    write(USERS_KEY, users);
-    $('#formRegister').reset();
-    closeAuth();
-    refreshUserUI();
-    if (!app.hidden) { own = read(placesKey(), []); render(); refreshOpenPopup(); }
+  $('#codeBack').addEventListener('click', () => {
+    $('#formCode').hidden = true;
+    $('#authTitle').textContent = pendingMode === 'login' ? 'Anmelden' : 'Konto erstellen';
+    if (pendingMode === 'login') $('#formLogin').hidden = false;
+    else $('#formRegister').hidden = false;
   });
 
   $('#btnLogout').addEventListener('click', () => {
