@@ -1,0 +1,1148 @@
+/* Lost Places – Karte mit zwei Quellen (Lost Place Club, UrbexHunt), eigenen Orten,
+ * Kommentaren, Ortsnamen und Anmeldung.
+ *
+ * Karte: Leaflet 1.9.4 (MIT) · Luftbild: Esri World Imagery · Straßen: OpenStreetMap (ODbL)
+ * Ortsdaten: OpenStreetMap-Mitwirkende (ODbL)
+ * Lost Places: Lost Place Club (lostplace.club) und UrbexHunt (urbexhunt.com)
+ */
+(function () {
+  'use strict';
+
+  // ================================================================== Helfer
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+
+  // ================================================================== Speicher
+  const PLACES_KEY = 'lostplaces.own.v1';   // eigene Orte (pro Konto: lostplaces.own.<name>)
+  const USERS_KEY = 'lostplaces.users.v1';   // Demo-Konten auf diesem Gerät
+  const SESSION_KEY = 'lostplaces.session.v1';
+
+  function read(key, fallback) {
+    try { return JSON.parse(localStorage.getItem(key)) || fallback; } catch (e) { return fallback; }
+  }
+  function write(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+    catch (e) { return false; }
+  }
+
+  // ---------- Konto (Demo, nur localStorage) ----------
+  function hashPass(str) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+    return (h >>> 0).toString(16).padStart(8, '0');
+  }
+  const normName = (s) => s.trim().toLowerCase();
+
+  let users = read(USERS_KEY, {});
+  let session = read(SESSION_KEY, null);
+  let currentUser = session && users[normName(session.name)] ? normName(session.name) : null;
+
+  function placesKey() { return currentUser ? PLACES_KEY + '.' + currentUser : PLACES_KEY; }
+  let own = read(placesKey(), []);
+  const saveOwn = () => {
+    if (!write(placesKey(), own)) alert('Speichern nicht möglich (Speicher voll oder privater Modus).');
+  };
+
+  function login(name, pass) {
+    const key = normName(name);
+    const u = users[key];
+    if (!u) return 'Kein Konto mit diesem Namen auf diesem Gerät.';
+    if (u.pass !== hashPass(pass)) return 'Passwort stimmt nicht.';
+    currentUser = key;
+    write(SESSION_KEY, { name: key });
+    own = read(placesKey(), []);
+    return '';
+  }
+  function register(name, pass, pass2) {
+    const key = normName(name);
+    if (key.length < 2) return 'Bitte gib einen Namen mit mindestens 2 Zeichen ein.';
+    if (users[key]) return 'Dieser Name ist schon vergeben.';
+    if (pass.length < 6) return 'Das Passwort braucht mindestens 6 Zeichen.';
+    if (pass !== pass2) return 'Die Passwörter sind nicht gleich.';
+    users[key] = { pass: hashPass(pass), at: new Date().toISOString() };
+    write(USERS_KEY, users);
+    currentUser = key;
+    write(SESSION_KEY, { name: key });
+    own = read(placesKey(), []);
+    return '';
+  }
+  function logout() {
+    currentUser = null;
+    localStorage.removeItem(SESSION_KEY);
+    own = [];
+  }
+
+  // ---------- Kommentare ----------
+  const COMMENTS_KEY = 'lostplaces.comments.v1';
+  let comments = read(COMMENTS_KEY, []);
+  if (!Array.isArray(comments)) comments = [];
+  const saveComments = () => { write(COMMENTS_KEY, comments); };
+
+  // Schlüssel eines Ortes: eigener Ort, Demo-Ort oder Ort aus einer Quelle
+  function placeKey(p, mine) {
+    if (p.key) return p.key;
+    return mine ? 'own:' + p.id : 'demo:' + p.name;
+  }
+  function commentsFor(p, mine) {
+    const k = placeKey(p, mine);
+    return comments.filter((c) => c.place === k).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  }
+  function addComment(p, mine, text) {
+    comments.push({
+      id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      place: placeKey(p, mine),
+      user: currentUser || '',
+      name: currentUser ? (users[currentUser].display || currentUser) : 'Gast',
+      text: text,
+      at: new Date().toISOString()
+    });
+    saveComments();
+  }
+  function removeComment(id) {
+    const c = comments.find((x) => x.id === id);
+    if (!c) return false;
+    if (!currentUser || c.user !== currentUser) return false;
+    comments = comments.filter((x) => x.id !== id);
+    saveComments();
+    return true;
+  }
+  const fmtDate = (iso) => {
+    try {
+      const d = new Date(iso);
+      return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' }) +
+        ' ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    } catch (e) { return ''; }
+  };
+
+  // ================================================================== Kategorien
+  const CATS = {
+    ruine:     { label: 'Ruine',     color: '#e07a3f' },
+    bunker:    { label: 'Bunker',    color: '#8e7cc3' },
+    industrie: { label: 'Industrie', color: '#5a9bd4' },
+    verkehr:   { label: 'Verkehr',   color: '#c9a227' },
+    'gelände': { label: 'Gelände',   color: '#6aa84f' },
+    sonstiges: { label: 'Sonstiges', color: '#9aa0a6' }
+  };
+  const catOf = (k) => CATS[k] || CATS.sonstiges;
+
+  // ================================================================== Demo-Orte (Beispiele aus OSM)
+  const DEMO = [
+    { name: 'Rütt-Arena', cat: 'ruine', lat: 52.48402, lon: 13.405343, note: 'Alte Tribüne des Sportplatzes, als Ruine in OSM eingetragen.' },
+    { name: 'Wachturm an der Mauer', cat: 'bunker', lat: 52.508526, lon: 13.379683, note: 'Beobachtungsturm, laut OSM nicht zugänglich.' },
+    { name: 'Zivilschutzanlage Blochplatz', cat: 'bunker', lat: 52.549777, lon: 13.386054, note: 'Luftschutzbunker aus dem Zweiten Weltkrieg.' },
+    { name: 'Ehem. Grenzübergang Heinrich-Heine-Straße', cat: 'verkehr', lat: 52.506082, lon: 13.412627, note: 'Alter DDR-Grenzübergang.' },
+    { name: 'Tunnel 57 – Eingang', cat: 'bunker', lat: 52.536171, lon: 13.394112, note: 'Fluchttunnel, laut OSM gesperrt.' },
+    { name: 'Güterbahnhof Heinersdorf', cat: 'gelände', lat: 52.570807, lon: 13.44466, note: 'Aufgegebener Bahnhof.' },
+    { name: 'Ausgrabungen am Molkenmarkt', cat: 'gelände', lat: 52.516856, lon: 13.41029, note: 'Archäologische Grabung, laut OSM kein Zutritt.' },
+    { name: 'Grenzbunker bei Potsdam', cat: 'bunker', lat: 52.374532, lon: 13.430589, note: 'Historischer Bunker, Ruine.' },
+    { name: 'Bunkerruine bei Potsdam', cat: 'ruine', lat: 52.499349, lon: 13.018107, note: 'Bunkerruine im Wald.' },
+    { name: 'Einmannbunker', cat: 'bunker', lat: 52.343425, lon: 13.343419, note: 'Kleiner Splitterschutzbunker.' },
+    { name: 'Brückenruine Güteraußenring', cat: 'verkehr', lat: 52.399078, lon: 13.472954, note: 'Alte Eisenbahnbrücke.' }
+  ];
+
+  // ================================================================== Orte (Städte, Gemeinden, Dörfer)
+  const OSM_PLACES = (window.OSM_PLACES || []).slice();
+  const FALLBACK = [
+    { name: 'Berlin', lat: 52.515, lon: 13.40, kind: 'city', land: 'BE' },
+    { name: 'Potsdam', lat: 52.396, lon: 13.06, kind: 'city', land: 'BB' },
+    { name: 'Hamburg', lat: 53.551, lon: 9.993, kind: 'city', land: 'HH' },
+    { name: 'München', lat: 48.137, lon: 11.575, kind: 'city', land: 'BY' }
+  ];
+  const PLACES = OSM_PLACES.length ? OSM_PLACES : FALLBACK;
+
+  const KIND_RANK = { city: 0, town: 1, village: 2 };
+  const KIND_LABEL = { city: 'Stadt', town: 'Gemeinde', village: 'Dorf' };
+  const CAPTURE_KM = { city: 25, town: 8, village: 2 };
+
+  // Bundesland aus Koordinaten (grobe Kästen) – für gleichnamige Orte
+  const LAENDER = [
+    ['HB', 53.45, 8.45, 53.65, 8.75], ['HB', 52.95, 8.4, 53.25, 9.0],
+    ['HH', 53.4, 9.7, 53.75, 10.35], ['BE', 52.34, 13.09, 52.68, 13.76],
+    ['SH', 53.3, 8.0, 55.1, 11.3], ['NI', 51.6, 6.5, 53.9, 11.6], ['MV', 53.1, 10.5, 54.7, 14.4],
+    ['BB', 51.3, 11.2, 53.6, 14.8], ['ST', 50.9, 10.5, 53.0, 12.6], ['SN', 50.1, 11.8, 51.7, 15.1],
+    ['TH', 50.2, 9.8, 51.7, 12.6], ['HE', 49.4, 7.7, 51.7, 10.3], ['NW', 50.3, 5.8, 52.6, 9.5],
+    ['RP', 49.0, 6.0, 50.95, 8.6], ['SL', 49.1, 6.3, 49.7, 7.5], ['BW', 47.5, 7.4, 49.8, 10.5],
+    ['BY', 47.2, 8.9, 50.6, 13.9]
+  ];
+  // Achtung: Die Kästen sind grob (BE ist ein Rechteck, das auch Potsdam und das Umland
+  // überdeckt, HB reicht bis nach Cuxhaven). Das Bundesland aus den OSM-Daten (fetch_places.sh)
+  // ist genauer – es wird nur gefüllt, wenn dort keins steht.
+  function landOf(lat, lon) {
+    for (let i = 0; i < LAENDER.length; i++) {
+      const [code, s, w, n, e] = LAENDER[i];
+      if (lat >= s && lat <= n && lon >= w && lon <= e) return code;
+    }
+    return '';
+  }
+  PLACES.forEach((p, i) => {
+    p.idx = i;
+    if (!p.land) {
+      const l = landOf(p.lat, p.lon);
+      if (l) p.land = l;
+    }
+    p.display = p.name.replace(/\s+[-–]\s+.*$/, '');
+    p.label = p.name + (p.land ? ' (' + p.land + ')' : '');
+  });
+
+  function distKm(lat1, lon1, lat2, lon2) {
+    const R = 6371, toRad = Math.PI / 180;
+    const dLat = (lat2 - lat1) * toRad, dLon = (lon2 - lon1) * toRad;
+    const x = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(x));
+  }
+
+  function placesNamed(name) {
+    const k = name.trim().toLowerCase();
+    return PLACES.filter((p) => p.name.toLowerCase() === k);
+  }
+
+  // Ein Lost Place gehört zur Gemeinde/Stadt, die ihn umgibt.
+  // Gitter-Index, damit die 21.000 Orte nicht jedes Mal 20.000-mal abgesucht werden.
+  const GRID = new Map();
+  const GRID_DEG = 0.25;   // ~ 28 km N-S
+  PLACES.forEach((p) => {
+    const gi = Math.floor(p.lat / GRID_DEG), gj = Math.floor(p.lon / GRID_DEG);
+    const k = gi + ':' + gj;
+    if (!GRID.has(k)) GRID.set(k, []);
+    GRID.get(k).push(p);
+  });
+  function cityOf(p) {
+    if (p.city) return p.city;
+    let best = null, bestScore = Infinity, bestKind = 9;
+    const gi = Math.floor(p.lat / GRID_DEG), gj = Math.floor(p.lon / GRID_DEG);
+    for (let di = -1; di <= 1; di++) {
+      for (let dj = -1; dj <= 1; dj++) {
+        const cell = GRID.get((gi + di) + ':' + (gj + dj));
+        if (!cell) continue;
+        for (let i = 0; i < cell.length; i++) {
+          const c = cell[i];
+          const limit = CAPTURE_KM[c.kind] || 2;
+          const d = distKm(p.lat, p.lon, c.lat, c.lon);
+          if (d > limit) continue;
+          const score = c.kind === 'village' ? (d < 1 ? d : d + 100) : d / limit;
+          const rank = KIND_RANK[c.kind] === undefined ? 9 : KIND_RANK[c.kind];
+          if (score < bestScore - 0.001 || (Math.abs(score - bestScore) <= 0.001 && rank < bestKind)) {
+            bestScore = score; best = c; bestKind = rank;
+          }
+        }
+      }
+    }
+    return best ? best.name : 'Ohne Ort';
+  }
+
+  PLACES.forEach((p) => { p.search = (p.name + ' ' + (p.land || '')).toLowerCase(); });
+
+  function searchPlaces(q) {
+    const needle = q.trim().toLowerCase();
+    if (!needle) return [];
+    const parts = needle.split(/\s+/);
+    const hits = [];
+    const seen = Object.create(null);
+    for (let i = 0; i < PLACES.length; i++) {
+      const p = PLACES[i];
+      let ok = true;
+      for (let j = 0; j < parts.length; j++) if (p.search.indexOf(parts[j]) === -1) { ok = false; break; }
+      if (!ok) continue;
+      const key = p.name.toLowerCase();
+      if (seen[key]) continue;
+      seen[key] = 1;
+      const n = p.name.toLowerCase();
+      const start = n.indexOf(needle) === 0;
+      const word = !start && new RegExp('(^|[\\s(\\-])' + needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(n);
+      hits.push({
+        p: p,
+        score: (start ? 0 : word ? 40 : 100) + (KIND_RANK[p.kind] === undefined ? 9 : KIND_RANK[p.kind]) * 5 + n.length * 0.01
+      });
+    }
+    hits.sort((a, b) => a.score - b.score);
+    return hits.map((h) => h.p);
+  }
+
+  const NATIONWIDE = { name: 'Ganz Deutschland', lat: 51.163, lon: 10.447, zoom: 6 };
+
+  // ================================================================== Lost Places aus den zwei Quellen
+  // Lost Place Club (lostplace.club): [lat, lon, name, ortsname, kategorie-index]
+  const LPC_KAT = [
+    null,
+    { cat: 'industrie', label: 'Industrie' },
+    { cat: 'sonstiges', label: 'Hotel' },
+    { cat: 'ruine', label: 'Schule' },
+    { cat: 'ruine', label: 'Krankenhaus' },
+    { cat: 'bunker', label: 'Militär' },
+    { cat: 'bunker', label: 'Bunker' },
+    { cat: 'ruine', label: 'Wohnhaus' },
+    { cat: 'ruine', label: 'Kirche' },
+    { cat: 'gelände', label: 'Freizeit' },
+    { cat: 'verkehr', label: 'Verkehr' },
+    { cat: 'industrie', label: 'Landwirtschaft' },
+    { cat: 'verkehr', label: 'Bahnhof' },
+    { cat: 'sonstiges', label: 'Sonstiges' }
+  ];
+
+  const SRC = { lpc: 'Lost Place Club', uh: 'UrbexHunt', demo: 'Beispiel' };
+
+  // Einheitlicher Ort: { name, lat, lon, cat, src, key, city, note, rating, nratings, country }
+  const PLACES_LPC = (window.LPC_PLACES || []).map((r) => {
+    const k = LPC_KAT[r[4]] || { cat: 'sonstiges', label: 'Sonstiges' };
+    return {
+      name: r[2], lat: r[0], lon: r[1], cat: k.cat, catLabel: k.label,
+      src: 'lpc', key: 'lpc:' + r[0].toFixed(5) + ',' + r[1].toFixed(5),
+      city: r[3] || '', note: '', rating: 0, nratings: 0, country: 'Deutschland'
+    };
+  });
+
+  const PLACES_UH = (window.URBEXHUNT || []).map((r) => ({
+    name: r[0], lat: r[1], lon: r[2], cat: r[3], catLabel: (CATS[r[3]] || CATS.sonstiges).label,
+    src: 'uh', key: 'uh:' + r[0] + '@' + r[1].toFixed(4) + ',' + r[2].toFixed(4),
+    city: r[4] || '', note: r[6] || '', rating: r[7] || 0, nratings: r[8] || 0, country: r[5] || ''
+  }));
+
+  // Kombinierte Liste für die Anzeige
+  const ALL_PLACES = PLACES_LPC.concat(PLACES_UH);
+
+  // ================================================================== Karte
+  const map = L.map('map', {
+    center: [NATIONWIDE.lat, NATIONWIDE.lon],
+    zoom: NATIONWIDE.zoom,
+    zoomControl: false,
+    attributionControl: true,
+    maxZoom: 20,
+    preferCanvas: true,
+    // Beim Zoomen nicht bei jeder Zwischenstufe neu zeichnen – das ist der
+    // Hauptgrund für das Ruckeln bei 28.000 Orten.
+    zoomAnimation: false,
+    fadeAnimation: false,
+    markerZoomAnimation: false,
+    updateWhenZooming: false,
+    zoomSnap: 0.5
+  });
+  L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+  const satLayer = L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    { maxZoom: 20, maxNativeZoom: 19, attribution: 'Luftbild © Esri, Maxar, Earthstar Geographics' }
+  );
+  const streetLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 20, maxNativeZoom: 19, attribution: '© OpenStreetMap-Mitwirkende (ODbL)'
+  });
+
+  streetLayer.addTo(map);
+  let baseKind = 'street';
+
+  function setBase(kind) {
+    baseKind = kind;
+    if (kind === 'sat') { map.removeLayer(streetLayer); satLayer.addTo(map); }
+    else { map.removeLayer(satLayer); streetLayer.addTo(map); }
+    $$('[data-base]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.base === kind ? 'true' : 'false'));
+  }
+
+  // ================================================================== Zustand
+  const cityLabels = L.layerGroup().addTo(map);
+  // Marker liegen auf einem Canvas-Layer: 28.000 DOM-Pins wären beim Zoomen viel zu
+  // langsam, Kreise auf dem Canvas zeichnet Leaflet in einem Zug.
+  const pinCanvas = L.canvas({ padding: 0.5, tolerance: 6 }).addTo(map);
+  const markerLayer = L.layerGroup().addTo(map);
+  let showLpc = true;
+  let showUh = true;
+  let showMine = true;
+  let filter = 'alle';
+  let searchTerm = '';
+  let activeCity = NATIONWIDE.name;
+  let activeCityName = null;
+
+  // ================================================================== Ortsnamen auf der Karte
+  const LABEL_RULES = [
+    { maxZoom: 6,  kinds: ['city'],              max: 60,   big: ['city'] },
+    { maxZoom: 9,  kinds: ['city'],              max: 120,  big: ['city'] },
+    { maxZoom: 11, kinds: ['city'],              max: 300,  big: ['city'] },
+    { maxZoom: 14, kinds: ['city', 'town'],      max: 600,  big: ['city', 'town'] },
+    { maxZoom: 16, kinds: ['city', 'town', 'village'], max: 900, big: ['city', 'town'] },
+    { maxZoom: 99, kinds: ['city', 'town', 'village'], max: 1200, big: ['city'] }
+  ];
+  function labelRule(z) {
+    for (let i = 0; i < LABEL_RULES.length; i++) if (z <= LABEL_RULES[i].maxZoom) return LABEL_RULES[i];
+    return LABEL_RULES[LABEL_RULES.length - 1];
+  }
+
+  function renderCityLabels() {
+    cityLabels.clearLayers();
+    const z = map.getZoom();
+    const rule = labelRule(z);
+    const bounds = map.getBounds().pad(0.25);
+    const size = map.getSize();
+    // Beim Reinzoomen weniger Namen: das hält die Karte flüssig.
+    const maxLabels = z <= 8 ? 60 : z <= 10 ? 80 : z <= 12 ? 100 : z <= 14 ? 120 : 160;
+    const pts = [];
+    for (let i = 0; i < PLACES.length; i++) {
+      const p = PLACES[i];
+      if (rule.kinds.indexOf(p.kind) === -1) continue;
+      if (!bounds.contains([p.lat, p.lon])) continue;
+      const pt = map.latLngToContainerPoint([p.lat, p.lon]);
+      if (pt.x < -60 || pt.y < -30 || pt.x > size.x + 60 || pt.y > size.y + 30) continue;
+      const nm = p.display || p.name;
+      pts.push({ p: p, pt: pt, nm: nm, w: nm.length * (p.kind === 'city' ? 7.4 : 6.4) + 8, h: p.kind === 'city' ? 14 : 12 });
+    }
+    pts.sort((a, b) => KIND_RANK[a.p.kind] - KIND_RANK[b.p.kind] || a.nm.length - b.nm.length);
+
+    const taken = [];
+    const shownNames = [];
+    const overlaps = (r) => {
+      for (let i = 0; i < taken.length; i++) {
+        const t = taken[i];
+        if (r.x < t.x + t.w && r.x + r.w > t.x && r.y < t.y + t.h && r.y + r.h > t.y) return true;
+      }
+      return false;
+    };
+    const nameConflict = (n) => {
+      const ln = n.toLowerCase();
+      for (let i = 0; i < shownNames.length; i++) {
+        const o = shownNames[i];
+        if (o === ln || o.indexOf(ln) !== -1 || ln.indexOf(o) !== -1) return true;
+      }
+      return false;
+    };
+
+    let placed = 0;
+    for (let i = 0; i < pts.length && placed < Math.min(rule.max, maxLabels); i++) {
+      const it = pts[i];
+      const rect = { x: it.pt.x - it.w / 2, y: it.pt.y - it.h / 2, w: it.w, h: it.h };
+      if (overlaps(rect) || nameConflict(it.nm)) continue;
+      taken.push(rect);
+      shownNames.push(it.nm.toLowerCase());
+      placed++;
+      const big = rule.big.indexOf(it.p.kind) !== -1;
+      L.marker([it.p.lat, it.p.lon], {
+        interactive: false,
+        keyboard: false,
+        icon: L.divIcon({
+          className: 'city-label' + (big ? '' : ' small'),
+          html: esc(it.nm),
+          iconSize: [0, 0],
+          iconAnchor: [0, 0]
+        })
+      }).addTo(cityLabels);
+    }
+  }
+  map.on('zoomend moveend', renderCityLabels);
+
+  // Nach dem Verschieben ebenfalls neu zeichnen (die Cluster hängen am Ausschnitt)
+  let moveTimer = null;
+  map.on('moveend', () => {
+    clearTimeout(moveTimer);
+    moveTimer = setTimeout(() => {
+      if (!document.getElementById('app').hidden) render();
+    }, 140);
+  });
+
+  // Nach jedem Zoom die Cluster neu berechnen (Größe und Zahl ändern sich mit der Stufe)
+  let zoomTimer = null;
+  let zoomRaf = null;
+  map.on('zoomend', () => {
+    clearTimeout(zoomTimer);
+    zoomTimer = setTimeout(() => {
+      if (document.getElementById('app').hidden) return;
+      // in der nächsten Frame zeichnen, damit mehrere Zoom-Ereignisse zusammenfallen
+      if (zoomRaf) cancelAnimationFrame(zoomRaf);
+      zoomRaf = requestAnimationFrame(() => { zoomRaf = null; render(); });
+    }, 120);
+  });
+
+
+  // ================================================================== Pins & Cluster
+  // Cluster: Größe und Beschriftung hängen am Zoom.
+  // Je weiter man hineinzoomt, desto kleiner der Kreis; ab nahe dran steht keine Zahl mehr drin.
+  function clusterSize(z) {
+    if (z <= 7) return 46;
+    if (z <= 9) return 40;
+    if (z <= 10) return 34;
+    if (z <= 11) return 28;
+    if (z <= 12) return 23;
+    if (z <= 13) return 19;
+    return 15;
+  }
+  function clusterLabel(n, z) {
+    if (z >= 13) return '';                       // Zahl verschwindet beim Reinzoomen
+    if (n > 999) return Math.round(n / 1000) + 'k';
+    return String(n);
+  }
+  // Schöne, kompakte Zahl im Kreis: tabellarische Ziffern, enger Abstand,
+  // bei zweistelligen Zahlen etwas kleiner, damit nichts über den Rand läuft.
+  function clusterIcon(n, z) {
+    const size = clusterSize(z);
+    const label = clusterLabel(n, z);
+    const fs = label.length >= 3 ? Math.round(size * 0.36) : label.length === 2 ? Math.round(size * 0.40) : Math.round(size * 0.44);
+    return L.divIcon({
+      className: 'lp-cluster' + (label ? '' : ' plain') + (size >= 40 ? ' big' : '') + (size <= 20 ? ' small' : ''),
+      html: '<div class="c" style="width:' + size + 'px;height:' + size + 'px;font-size:' + Math.max(8, fs) + 'px">' +
+        '<span class="n">' + label + '</span></div>',
+      iconSize: [size, size],
+      iconAnchor: [size / 2, size / 2]
+    });
+  }
+
+  // Was gerade auf der Karte liegt (für Clustering und Liste)
+  let currentItems = [];
+
+  function itemMatches(x) {
+    if (!x) return false;
+    if (filter !== 'alle' && x.p.cat !== filter) return false;
+    if (activeCityName && cityOf(x.p) !== activeCityName) return false;
+    if (searchTerm) {
+      const q = searchTerm.toLowerCase();
+      const hay = (x.p.name + ' ' + (x.p.city || '') + ' ' + (x.p.note || '')).toLowerCase();
+      if (hay.indexOf(q) === -1) return false;
+    }
+    return true;
+  }
+
+  function collectItems() {
+    const items = [];
+    if (showLpc) PLACES_LPC.forEach((p) => items.push({ p: p, mine: false, src: 'lpc' }));
+    if (showUh) PLACES_UH.forEach((p) => items.push({ p: p, mine: false, src: 'uh' }));
+    if (showMine) own.forEach((p) => items.push({ p: p, mine: true, src: 'mine' }));
+    return items.filter(itemMatches);
+  }
+
+  // Filter-Signatur: ändert sich nur, wenn Filter/Suche/Stadt/Quellen wechseln –
+  // dann muss die Liste neu gebaut werden, nicht bei jedem Zoom.
+  let listSig = '';
+  function filterSig() {
+    return [showLpc, showUh, showMine, filter, searchTerm, activeCityName || '', own.length].join('|');
+  }
+
+  function render() {
+    currentItems = collectItems();
+    markerLayer.clearLayers();
+    const visible = currentItems;
+    const sig = filterSig();
+    const listDirty = sig !== listSig;
+    listSig = sig;
+
+    // Clustering: je nach Zoom werden Pins zusammengefasst
+    const z = map.getZoom();
+    // Ab Zoom 15 wird nicht mehr gebündelt: dann stehen die einzelnen Punkte da.
+    const useCluster = visible.length > 400 && z < 15;
+    // Je weiter hinein, desto enger die Zellen: so werden die Cluster immer kleiner.
+    const cellSize = z <= 8 ? 90 : z <= 10 ? 64 : z <= 11 ? 52 : z <= 12 ? 40 : z <= 13 ? 30 : 22;
+
+    // Je näher man kommt, desto kleiner werden die Punkte.
+    const pinScale = z <= 9 ? 1.25 : z <= 12 ? 1.1 : z <= 14 ? 1 : 0.85;
+    const renderPins = (list) => {
+      list.forEach((x) => {
+        const big = x.mine || x.p.src === 'demo';
+        const c = catOf(x.p.cat).color;
+        const r = Math.max(3, Math.round((big ? 6.5 : 4.6) * pinScale));
+        const m = L.circleMarker([x.p.lat, x.p.lon], {
+          renderer: pinCanvas,
+          radius: r,
+          color: '#0a0c10',
+          weight: 1.5,
+          fillColor: c,
+          fillOpacity: 0.95,
+          interactive: true,
+          bubblingMouseEvents: false
+        });
+        m._lpItem = x;
+        m.on('click', () => {
+          m.bindPopup(popupHtml(x.p, x.mine)).openPopup();
+        });
+        m.addTo(markerLayer);
+      });
+    };
+
+    if (!useCluster) {
+      const view2 = map.getBounds().pad(0.2);
+      renderPins(visible.filter((x) => view2.contains([x.p.lat, x.p.lon])));
+    } else {
+      // Nur Orte im sichtbaren Ausschnitt bündeln – der Rest liegt ohnehin außerhalb.
+      const view = map.getBounds().pad(0.15);
+      const inView = visible.filter((x) => view.contains([x.p.lat, x.p.lon]));
+
+      // Zellen bilden; wenn es zu viele Cluster würden, Zellen vergrößern
+      // (DOM-Marker sind teuer – lieber etwas größere Kreise als tausende Elemente).
+      let cell = cellSize;
+      let cells = new Map();
+      for (let tries = 0; tries < 4; tries++) {
+        cells = new Map();
+        inView.forEach((x) => {
+          const pt = map.latLngToContainerPoint([x.p.lat, x.p.lon]);
+          const k = Math.floor(pt.x / cell) + ':' + Math.floor(pt.y / cell);
+          if (!cells.has(k)) cells.set(k, []);
+          cells.get(k).push(x);
+        });
+        if (cells.size <= 1200) break;
+        cell = Math.round(cell * 1.5);
+      }
+      cells.forEach((arr) => {
+        if (arr.length === 1) { renderPins(arr); return; }
+        const lat = arr.reduce((s, x) => s + x.p.lat, 0) / arr.length;
+        const lon = arr.reduce((s, x) => s + x.p.lon, 0) / arr.length;
+        const m = L.marker([lat, lon], {
+          icon: clusterIcon(arr.length, z),
+          title: arr.length + (arr.length === 1 ? ' Ort' : ' Orte') + ' – klicken zum Hineinzoomen',
+          keyboard: true
+        });
+        m.on('click', () => {
+          // Klick auf den Cluster: die Zahl geht weg, die Karte zoomt hinein.
+          const next = Math.min(17, z + (z <= 10 ? 2 : 1));
+          // Erst die Stufe setzen, dann zeichnen: so verschwindet die Zahl sofort,
+          // und der weiche Zoom startet von der neuen Stufe aus.
+          map.setZoom(next, { animate: false });
+          render();
+          map.flyTo([lat, lon], next, { duration: 0.3 });
+        });
+        m.addTo(markerLayer);
+      });
+    }
+
+    // Liste: nur neu bauen, wenn sich der Filter geändert hat (nicht beim Zoomen)
+    if (listDirty) renderList(visible);
+    $('#count').textContent = visible.length.toLocaleString('de-DE') + (visible.length === 1 ? ' Ort' : ' Orte');
+    $('#cityLabel').textContent = activeCity;
+  }
+
+  function renderList(visible) {
+    const list = $('#list');
+    const LIMIT = 300;
+    if (!visible.length) {
+      const here = activeCity !== NATIONWIDE.name;
+      list.innerHTML = '<li class="empty">' +
+        (here ? 'Noch keine Orte in ' + esc(activeCity) + '.' : 'Keine Orte für diese Filter.') +
+        (here ? ' <button type="button" class="link-btn" id="showAllBtn">Alle Orte anzeigen</button>' : '') +
+      '</li>';
+      const allBtn = $('#showAllBtn');
+      if (allBtn) allBtn.addEventListener('click', () => goToCity('all'));
+    } else {
+      // Sortierung: nach Stadt, dann nach Name
+      const rows = visible.slice().sort((a, b) => {
+        const ca = cityOf(a.p), cb = cityOf(b.p);
+        return ca.localeCompare(cb, 'de') || a.p.name.localeCompare(b.p.name, 'de');
+      });
+      const shown = rows.slice(0, LIMIT);
+      const cmCount = {};
+      comments.forEach((cm) => { cmCount[cm.place] = (cmCount[cm.place] || 0) + 1; });
+      list.innerHTML = shown.map((x) => {
+        const c = catOf(x.p.cat);
+        const where = cityOf(x.p);
+        const k = placeKey(x.p, x.mine);
+        const cc = cmCount[k] || 0;
+        return '<li><button type="button" class="row" data-lat="' + x.p.lat + '" data-lon="' + x.p.lon + '" data-key="' + esc(k) + '">' +
+          '<span class="dot" style="background:' + c.color + '"></span>' +
+          '<span class="row-txt"><b>' + esc(x.p.name) + '</b><small>' + esc(c.label) + ' · ' + esc(where) + (x.mine ? ' · dein Ort' : '') + '</small></span>' +
+          (cc ? '<span class="cm-badge" title="' + cc + ' Kommentar' + (cc === 1 ? '' : 'e') + '">💬 ' + cc + '</span>' : '') +
+          '<span class="src-dot">' + (x.mine ? 'dein' : esc(x.src === 'lpc' ? 'LPC' : 'UH')) + '</span>' +
+          '<span class="go">›</span>' +
+        '</button></li>';
+      }).join('') +
+      (rows.length > LIMIT
+        ? '<li class="empty">… und ' + (rows.length - LIMIT) + ' weitere. Zoome auf eine Stadt oder nutze die Suche.</li>'
+        : '');
+    }
+  }
+
+  // Klick in der Liste: zur Position springen und Popup öffnen
+  $('#list').addEventListener('click', (e) => {
+    const b = e.target.closest('button.row');
+    if (!b) return;
+    const lat = +b.dataset.lat, lon = +b.dataset.lon;
+    const key = b.dataset.key;
+    map.flyTo([lat, lon], Math.max(map.getZoom(), 16), { duration: 0.6 });
+    setTimeout(() => {
+      const item = currentItems.find((x) => placeKey(x.p, x.mine) === key);
+      if (!item) return;
+      const m = L.circleMarker([item.p.lat, item.p.lon], {
+        renderer: pinCanvas, radius: 8, color: '#0a0c10', weight: 2,
+        fillColor: catOf(item.p.cat).color, fillOpacity: 1
+      });
+      m.addTo(markerLayer);
+      m.bindPopup(popupHtml(item.p, item.mine)).openPopup();
+    }, 700);
+  });
+
+  // ================================================================== Popup
+  function popupHtml(p, mine) {
+    const c = catOf(p.cat);
+    const mapsUrl = 'https://www.openstreetmap.org/?mlat=' + p.lat + '&mlon=' + p.lon + '#map=19/' + p.lat + '/' + p.lon;
+    const gmapsUrl = 'https://www.google.com/maps/search/?api=1&query=' + p.lat + ',' + p.lon;
+    const key = placeKey(p, mine);
+    const list = commentsFor(p, mine);
+    const loggedIn = !!currentUser;
+    const srcName = mine ? 'Dein Ort' : (SRC[p.src] || 'Quelle');
+    const items = list.length
+      ? list.map((cm) =>
+          '<li class="cm' + (loggedIn && cm.user === currentUser ? ' mine' : '') + '">' +
+            '<span class="cm-head"><span class="cm-av">' + esc((cm.name || '?').charAt(0).toUpperCase()) + '</span><b>' + esc(cm.name) + '</b><span>' + esc(fmtDate(cm.at)) + '</span></span>' +
+            '<p class="cm-text">' + esc(cm.text) + '</p>' +
+            (loggedIn && cm.user === currentUser
+              ? '<button type="button" class="link-danger cm-del" data-cdel="' + esc(cm.id) + '">löschen</button>'
+              : '') +
+          '</li>'
+        ).join('')
+      : '<li class="cm-empty">Noch keine Kommentare. Sei der Erste!</li>';
+
+    const where = [p.city, (p.country && p.country !== 'Deutschland' && p.country !== p.city) ? p.country : '']
+      .filter(Boolean).join(' · ');
+    return (
+      '<div class="pp" data-key="' + esc(key) + '">' +
+        '<div class="pp-top">' +
+          '<span class="pp-cat" style="--c:' + c.color + '"><i></i>' + esc(p.catLabel || c.label) + '</span>' +
+          '<span class="pp-src">' + esc(srcName) + '</span>' +
+        '</div>' +
+        '<strong class="pp-name">' + esc(p.name) + '</strong>' +
+        (where ? '<div class="pp-where">' + esc(where) + '</div>' : '') +
+        (p.note ? '<p class="pp-note">' + esc(p.note) + '</p>' : '') +
+        (p.rating > 0
+          ? '<div class="pp-meta"><span class="star">★ ' + p.rating.toFixed(1) + '</span><span>' + p.nratings + ' Bewertungen</span></div>'
+          : '') +
+        '<div class="pp-coords">' + Number(p.lat).toFixed(5) + ', ' + Number(p.lon).toFixed(5) + '</div>' +
+        '<div class="pp-actions">' +
+          '<a href="' + mapsUrl + '" target="_blank" rel="noopener">OSM</a>' +
+          '<a href="' + gmapsUrl + '" target="_blank" rel="noopener">Google Maps</a>' +
+          (mine ? '<button type="button" class="link-danger" data-del="' + esc(p.id) + '">Löschen</button>' : '') +
+        '</div>' +
+        '<div class="cm-box">' +
+          '<div class="cm-title">Kommentare <span class="cm-count">' + list.length + '</span></div>' +
+          '<ul class="cm-list" data-cm="' + esc(key) + '">' + items + '</ul>' +
+          (loggedIn
+            ? '<form class="cm-form" data-cform="' + esc(key) + '">' +
+                '<textarea class="cm-input" rows="2" maxlength="400" placeholder="Schreib einen Kommentar …" aria-label="Kommentar"></textarea>' +
+                '<button type="submit" class="btn small">Senden</button>' +
+              '</form>'
+            : '<p class="cm-login">Zum Kommentieren <a href="#" class="link-btn" data-openlogin="1">anmelden</a>.</p>') +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function findPlaceByKey(key) {
+    if (!key) return null;
+    if (key.indexOf('own:') === 0) {
+      const p = own.find((x) => 'own:' + x.id === key);
+      return p ? { p: p, mine: true } : null;
+    }
+    const p = ALL_PLACES.find((x) => placeKey(x, false) === key) || DEMO.find((x) => placeKey(x, false) === key);
+    return p ? { p: p, mine: false } : null;
+  }
+
+  function refreshOpenPopup() {
+    const open = map._popup;
+    if (!open || typeof open.setContent !== 'function') return;
+    const el = open.getElement && open.getElement();
+    const keyEl = el && el.querySelector('.pp');
+    const key = keyEl && keyEl.dataset.key;
+    const found = findPlaceByKey(key);
+    if (!found) return;
+    open.setContent(popupHtml(found.p, found.mine));
+    open.update();
+  }
+
+  map.on('popupopen', (e) => {
+    const el = e.popup.getElement();
+    if (!el) return;
+
+    const form = el.querySelector('form.cm-form');
+    if (form) {
+      const input = form.querySelector('textarea.cm-input');
+      form.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const text = (input.value || '').trim();
+        if (!text) { input.focus(); return; }
+        const found = findPlaceByKey(form.dataset.cform);
+        if (!found) return;
+        addComment(found.p, found.mine, text);
+        e.popup.setContent(popupHtml(found.p, found.mine));
+        e.popup.update();
+      });
+    }
+    el.querySelectorAll('[data-cdel]').forEach((b) => {
+      b.addEventListener('click', () => {
+        if (!confirm('Kommentar löschen?')) return;
+        if (!removeComment(b.dataset.cdel)) return;
+        const keyEl = el.querySelector('.pp');
+        const found = findPlaceByKey(keyEl && keyEl.dataset.key);
+        if (!found) return;
+        e.popup.setContent(popupHtml(found.p, found.mine));
+        e.popup.update();
+      });
+    });
+    const loginBtn = el.querySelector('[data-openlogin]');
+    if (loginBtn) loginBtn.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      map.closePopup();
+      openAuth('login');
+    });
+
+    const btn = el.querySelector('[data-del]');
+    if (!btn) return;
+    btn.addEventListener('click', () => {
+      const p = own.find((x) => x.id === btn.dataset.del);
+      if (!p) return;
+      if (!confirm('„' + p.name + '“ wirklich löschen?')) return;
+      own = own.filter((x) => x.id !== p.id);
+      saveOwn();
+      map.closePopup();
+      render();
+    });
+  });
+
+  // ================================================================== Neuen Ort setzen
+  const form = $('#add');
+  const hint = $('#addHint');
+  const formError = $('#formError');
+  let placing = false;
+
+  function showMap() {
+    if (window.matchMedia('(max-width: 860px)').matches) window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function startPlacing() {
+    placing = true;
+    form.hidden = false;
+    map.getContainer().classList.add('picking');
+    hint.textContent = 'Jetzt auf die Karte tippen – der Ort wird dort gesetzt.';
+    formError.textContent = '';
+    $('#f-name').focus();
+  }
+  function stopPlacing() {
+    placing = false;
+    map.getContainer().classList.remove('picking');
+    hint.textContent = '';
+  }
+
+  $('#btnAdd').addEventListener('click', () => {
+    if (placing) { stopPlacing(); form.hidden = true; }
+    else { startPlacing(); showMap(); }
+  });
+  $('#btnCancel').addEventListener('click', () => { stopPlacing(); form.hidden = true; form.reset(); });
+
+  map.on('click', (e) => {
+    if (!placing) return;
+    $('#f-lat').value = e.latlng.lat.toFixed(6);
+    $('#f-lon').value = e.latlng.lng.toFixed(6);
+    hint.textContent = 'Gesetzt bei ' + e.latlng.lat.toFixed(5) + ', ' + e.latlng.lng.toFixed(5) + '. Nochmal tippen verschiebt den Ort.';
+  });
+
+  const sel = $('#f-cat');
+  Object.keys(CATS).forEach((k) => {
+    const o = document.createElement('option');
+    o.value = k; o.textContent = CATS[k].label;
+    sel.appendChild(o);
+  });
+
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const name = $('#f-name').value.trim();
+    const note = $('#f-note').value.trim();
+    const lat = parseFloat($('#f-lat').value);
+    const lon = parseFloat($('#f-lon').value);
+
+    formError.textContent = '';
+    if (!name) { formError.textContent = 'Bitte gib dem Ort einen Namen.'; return; }
+    if (!isFinite(lat) || !isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+      formError.textContent = 'Bitte tippe zuerst auf die Karte, um die Position zu setzen.'; return;
+    }
+
+    own.push({
+      id: 'o' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      name: name, cat: sel.value, note: note, lat: lat, lon: lon, at: new Date().toISOString()
+    });
+    saveOwn();
+    render();
+    stopPlacing();
+    form.hidden = true;
+    form.reset();
+    map.flyTo([lat, lon], 17, { duration: 0.6 });
+    setTimeout(() => {
+      const item = currentItems.find((x) => x.mine && x.p.lat === lat && x.p.lon === lon);
+      if (!item) return;
+      const m = L.circleMarker([lat, lon], {
+        renderer: pinCanvas, radius: 8, color: '#0a0c10', weight: 2,
+        fillColor: catOf(item.p.cat).color, fillOpacity: 1
+      });
+      m.addTo(markerLayer);
+      m.bindPopup(popupHtml(item.p, true)).openPopup();
+    }, 700);
+  });
+
+  // ================================================================== Filter & Suche
+  // Kategorie-Chips
+  const chipBox = $('#catChips');
+  const chipAll = document.createElement('button');
+  chipAll.type = 'button';
+  chipAll.className = 'cat-chip';
+  chipAll.dataset.cat = 'alle';
+  chipAll.innerHTML = 'Alle';
+  chipBox.appendChild(chipAll);
+  Object.keys(CATS).forEach((k) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'cat-chip';
+    b.dataset.cat = k;
+    b.style.setProperty('--c', CATS[k].color);
+    b.innerHTML = '<i></i>' + CATS[k].label;
+    chipBox.appendChild(b);
+  });
+  function paintChips() {
+    $$('.cat-chip', chipBox).forEach((b) => b.setAttribute('aria-pressed', b.dataset.cat === filter ? 'true' : 'false'));
+  }
+  chipBox.addEventListener('click', (e) => {
+    const b = e.target.closest('.cat-chip');
+    if (!b) return;
+    filter = b.dataset.cat;
+    paintChips();
+    render();
+  });
+  paintChips();
+
+  let searchTimer = null;
+  $('#search').addEventListener('input', (e) => {
+    const v = e.target.value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { searchTerm = v.trim(); render(); }, 180);
+  });
+
+  $('#chk-lpc').addEventListener('change', (e) => { showLpc = e.target.checked; render(); });
+  $('#chk-uh').addEventListener('change', (e) => { showUh = e.target.checked; render(); });
+  $('#chk-mine').addEventListener('change', (e) => { showMine = e.target.checked; render(); });
+
+  $('#btnResetFilter').addEventListener('click', () => {
+    filter = 'alle'; searchTerm = ''; activeCity = NATIONWIDE.name; activeCityName = null;
+    $('#search').value = '';
+    showLpc = showUh = showMine = true;
+    $('#chk-lpc').checked = $('#chk-uh').checked = $('#chk-mine').checked = true;
+    paintChips();
+    render();
+    map.flyTo([NATIONWIDE.lat, NATIONWIDE.lon], NATIONWIDE.zoom, { duration: 0.7 });
+  });
+
+  // Standort
+  $('#btnLocate').addEventListener('click', () => {
+    if (!navigator.geolocation) { alert('Standort wird von diesem Browser nicht unterstützt.'); return; }
+    navigator.geolocation.getCurrentPosition((pos) => {
+      const lat = pos.coords.latitude, lon = pos.coords.longitude;
+      map.flyTo([lat, lon], 14, { duration: 0.7 });
+      L.circleMarker([lat, lon], { radius: 7, color: '#58c48a', fillColor: '#58c48a', fillOpacity: .35, weight: 2 }).addTo(map);
+    }, () => alert('Standort konnte nicht ermittelt werden.'));
+  });
+
+  // ================================================================== Orts-Auswahl
+  const citiesEl = $('#cities');
+  const citiesBackdrop = $('#citiesBackdrop');
+  let cityFilter = '';
+
+  function cityCounts() {
+    const counts = {};
+    const items = [];
+    if (showLpc) PLACES_LPC.forEach((p) => items.push(p));
+    if (showUh) PLACES_UH.forEach((p) => items.push(p));
+    if (showMine) own.forEach((p) => items.push(p));
+    items.forEach((p) => { const c = cityOf(p); counts[c] = (counts[c] || 0) + 1; });
+    return counts;
+  }
+
+  function renderCityList() {
+    const counts = cityCounts();
+    const q = cityFilter.trim();
+    const rows = q ? searchPlaces(q) : PLACES.filter((p) => p.kind === 'city').slice(0, 120);
+    const list = $('#cityList');
+    if (!rows.length) {
+      list.innerHTML = '<li class="city-none">Kein Ort gefunden. Tippe einen Namen wie „Potsdam“ oder „Teltow“.</li>';
+      return;
+    }
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    list.innerHTML =
+      (q ? '' :
+        '<li><button type="button" class="city-btn" data-idx="all">' +
+          '<span><b>' + esc(NATIONWIDE.name) + '</b><small>alle Orte anzeigen</small></span>' +
+          '<span class="city-count">' + total.toLocaleString('de-DE') + ' Orte</span>' +
+        '</button></li>') +
+      rows.map((c) => {
+        const n = counts[c.name] || 0;
+        return '<li><button type="button" class="city-btn" data-idx="' + c.idx + '">' +
+          '<span><b>' + esc(c.label) + '</b><small>' + esc(KIND_LABEL[c.kind] || 'Ort') + '</small></span>' +
+          '<span class="city-count">' + n.toLocaleString('de-DE') + (n === 1 ? ' Ort' : ' Orte') + '</span>' +
+        '</button></li>';
+      }).join('');
+  }
+
+  function goToCity(idx) {
+    if (idx === 'all') {
+      activeCity = NATIONWIDE.name; activeCityName = null;
+      render();
+      map.flyTo([NATIONWIDE.lat, NATIONWIDE.lon], NATIONWIDE.zoom, { duration: 0.7 });
+      closeCities();
+      return;
+    }
+    const p = PLACES[+idx];
+    if (!p) { closeCities(); return; }
+    activeCity = p.name;
+    activeCityName = p.name;
+    render();
+    const zoom = p.kind === 'city' ? 12 : p.kind === 'town' ? 13 : 14;
+    map.flyTo([p.lat, p.lon], zoom, { duration: 0.7 });
+    closeCities();
+  }
+
+  function openCities() {
+    cityFilter = '';
+    $('#citySearch').value = '';
+    renderCityList();
+    citiesEl.hidden = false;
+    citiesBackdrop.hidden = false;
+    $('#citySearch').focus();
+  }
+  function closeCities() { citiesEl.hidden = true; citiesBackdrop.hidden = true; }
+
+  $('#btnCity').addEventListener('click', openCities);
+  $('#citiesClose').addEventListener('click', closeCities);
+  $('#citiesBackdrop').addEventListener('click', closeCities);
+  $('#citySearch').addEventListener('input', (e) => { cityFilter = e.target.value; renderCityList(); });
+  $('#cityList').addEventListener('click', (e) => {
+    const b = e.target.closest('button.city-btn');
+    if (b) goToCity(b.dataset.idx);
+  });
+
+  // ================================================================== Steuerung
+  $$('[data-base]').forEach((b) => b.addEventListener('click', () => setBase(b.dataset.base)));
+  setBase('street');
+
+  $('#btnExport').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(own, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'meine-lostplaces.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  });
+
+  // ================================================================== Menü <-> Karte
+  const home = $('#home');
+  const app = $('#app');
+
+  function refreshUserUI() {
+    const loggedIn = !!currentUser;
+    const displayName = loggedIn ? (users[currentUser].display || currentUser) : '';
+    $('#whoGuest').hidden = loggedIn;
+    $('#whoUser').hidden = !loggedIn;
+    $('#homeUser').textContent = displayName;
+    $('#avatar').textContent = displayName ? displayName.charAt(0).toUpperCase() : '?';
+    const sl = $('#sideLogin');
+    if (sl) sl.hidden = loggedIn;
+    $('#sideAvatar').textContent = displayName ? displayName.charAt(0).toUpperCase() : '?';
+    $('#sideUser').textContent = loggedIn ? displayName : 'Nicht angemeldet';
+    $('#sideUserSub').textContent = loggedIn
+      ? 'Deine Orte werden in deinem Konto gespeichert.'
+      : 'Eigene Orte bleiben auf diesem Gerät.';
+  }
+
+  function openMap() {
+    home.hidden = true;
+    app.hidden = false;
+    document.body.classList.add('app-open');
+    refreshUserUI();
+    own = read(placesKey(), []);
+    render();
+    renderCityLabels();
+    setTimeout(() => map.invalidateSize(), 60);
+  }
+  function openHome() {
+    app.hidden = true;
+    home.hidden = false;
+    document.body.classList.remove('app-open');
+    window.scrollTo({ top: 0 });
+  }
+
+  $('#btnOpenMap').addEventListener('click', openMap);
+  $('#btnBack').addEventListener('click', (e) => { e.preventDefault(); openHome(); });
+
+  // ================================================================== Anmelde-Overlay
+  const auth = $('#auth');
+  let lastFocus = null;
+
+  function setTab(which) {
+    const isLogin = which === 'login';
+    $('#tabLogin').setAttribute('aria-selected', isLogin ? 'true' : 'false');
+    $('#tabRegister').setAttribute('aria-selected', isLogin ? 'false' : 'true');
+    $('#formLogin').hidden = !isLogin;
+    $('#formRegister').hidden = isLogin;
+    $('#authTitle').textContent = isLogin ? 'Anmelden' : 'Konto erstellen';
+    $('#loginErr').textContent = '';
+    $('#regErr').textContent = '';
+    (isLogin ? $('#loginName') : $('#regName')).focus();
+  }
+  function openAuth(tab) {
+    lastFocus = document.activeElement;
+    auth.hidden = false;
+    setTab(tab || 'login');
+  }
+  function closeAuth() {
+    auth.hidden = true;
+    if (lastFocus && lastFocus.focus) lastFocus.focus();
+  }
+
+  $('#lnkLogin').addEventListener('click', (e) => { e.preventDefault(); openAuth('login'); });
+  $('#lnkRegister').addEventListener('click', (e) => { e.preventDefault(); openAuth('register'); });
+  const lnkRegister2 = $('#lnkRegister2');
+  if (lnkRegister2) lnkRegister2.addEventListener('click', (e) => { e.preventDefault(); openAuth('register'); });
+  $('#authClose').addEventListener('click', closeAuth);
+  $('#authBackdrop').addEventListener('click', closeAuth);
+  $('#tabLogin').addEventListener('click', () => setTab('login'));
+  $('#tabRegister').addEventListener('click', () => setTab('register'));
+  $('#toRegister').addEventListener('click', () => setTab('register'));
+  $('#toLogin').addEventListener('click', () => setTab('login'));
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !auth.hidden) closeAuth();
+    else if (e.key === 'Escape' && !citiesEl.hidden) closeCities();
+  });
+
+  $('#formLogin').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const err = login($('#loginName').value, $('#loginPass').value);
+    if (err) { $('#loginErr').textContent = err; return; }
+    $('#formLogin').reset();
+    closeAuth();
+    refreshUserUI();
+    if (!app.hidden) { own = read(placesKey(), []); render(); refreshOpenPopup(); }
+  });
+
+  $('#formRegister').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = $('#regName').value;
+    const err = register(name, $('#regPass').value, $('#regPass2').value);
+    if (err) { $('#regErr').textContent = err; return; }
+    users[currentUser].display = name.trim();
+    write(USERS_KEY, users);
+    $('#formRegister').reset();
+    closeAuth();
+    refreshUserUI();
+    if (!app.hidden) { own = read(placesKey(), []); render(); refreshOpenPopup(); }
+  });
+
+  $('#btnLogout').addEventListener('click', () => {
+    logout();
+    refreshUserUI();
+    if (!app.hidden) { own = []; render(); refreshOpenPopup(); }
+  });
+
+  // ================================================================== Start
+  // Zahlen auf der Startseite
+  (function stats() {
+    const total = PLACES_LPC.length + PLACES_UH.length;
+    const sp = $('#statPlaces');
+    if (sp) sp.textContent = total.toLocaleString('de-DE');
+    const sc = $('#statCities');
+    if (sc) sc.textContent = PLACES.filter((p) => p.kind === 'city' || p.kind === 'town').length.toLocaleString('de-DE');
+    const ss = $('#statSources');
+    if (ss) ss.textContent = '2';
+  })();
+
+  refreshUserUI();
+  render();
+  renderCityLabels();
+  window.addEventListener('resize', () => { if (!app.hidden) map.invalidateSize(); });
+  setTimeout(() => map.invalidateSize(), 200);
+})();
