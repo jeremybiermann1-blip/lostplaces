@@ -231,6 +231,24 @@
   .pp-actions a { color: var(--accent); text-decoration: none; }
   .pp-actions a:hover { text-decoration: underline; }
 
+  /* Foto-Galerie im Popup */
+  .ph-box { margin-top: 2px; padding-top: 10px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 8px; }
+  .ph-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .ph-add { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg-2); color: var(--soft); font-family: var(--ui); font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; text-decoration: none; }
+  .ph-add:hover { color: var(--ink); border-color: var(--faint); background: var(--panel-2); }
+  .ph-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .ph-empty { grid-column: 1 / -1; font-size: 11.5px; color: var(--faint); padding: 2px 0; }
+  .ph-item { position: relative; margin: 0; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; background: var(--bg-2); }
+  .ph-item img { display: block; width: 100%; height: 62px; object-fit: cover; cursor: zoom-in; }
+  .ph-item figcaption { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 5px; font-family: var(--ui); font-size: 8.5px; color: #fff; background: linear-gradient(transparent, rgba(20,15,10,.78)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ph-del { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border: 0; border-radius: 50%; background: rgba(20,15,10,.62); color: #fff; font-size: 12px; line-height: 1; cursor: pointer; }
+  .ph-del:hover { background: var(--danger); }
+
+  /* Großansicht eines Fotos */
+  #lightbox { position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center; padding: 18px; background: rgba(20,15,10,.86); }
+  #lightbox img { max-width: 100%; max-height: 88vh; border-radius: var(--radius-sm); box-shadow: var(--shadow); }
+  #lightbox .lb-close { position: absolute; top: 14px; right: 16px; width: 38px; height: 38px; border: 1px solid rgba(255,255,255,.28); border-radius: 50%; background: rgba(0,0,0,.35); color: #fff; font-size: 22px; line-height: 1; cursor: pointer; }
+
   .cm-box { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 8px; }
   .cm-title { font-family: var(--ui); font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .14em; color: var(--soft); display: flex; gap: 8px; align-items: baseline; }
   .cm-count { color: var(--accent); }
@@ -561,5 +579,9 @@
 <script src="lostplaceclub-data.js"></script>
 <script src="assets/leaflet.js"></script>
 <script src="app.js"></script>
+<div id="lightbox" hidden>
+  <button type="button" class="lb-close" aria-label="Schließen">×</button>
+  <img src="" alt="">
+</div>
 </body>
 </html>
