@@ -71,6 +71,51 @@
   #app { display: flex; height: 100vh; min-height: 0; }
   #cities .sub { margin: 0; font-size: 12px; color: var(--soft); }
 
+  /* Premium-Block im Popup */
+  .pp-prem { margin: 8px 0 2px; padding: 10px 12px; border: 1px dashed var(--accent); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--accent) 7%, transparent); display: flex; flex-direction: column; gap: 6px; }
+  .pp-prem-head { font-family: var(--ui); font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); }
+  .pp-prem-txt { margin: 0; font-size: 12px; color: var(--soft); }
+  .pp-prem-row { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: var(--ink); }
+  .pp-prem-row b { flex: 0 0 78px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--soft); font-weight: 700; }
+  .pp-prem-row span, .pp-prem-row a { min-width: 0; }
+  .pp-prem-link { align-self: flex-start; background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-size: 12.5px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+
+  /* Premium */
+  .prem-badge { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: #fffaf4; font-size: 11px; flex: 0 0 20px; }
+  .prem-btn { background: linear-gradient(135deg, #b24a34, #d98a5f); border-color: #b24a34; color: #fffaf4; }
+  .prem-btn:hover { background: linear-gradient(135deg, #9d3f2b, #c97a50); }
+  #premium { position: fixed; inset: 0; z-index: 1100; display: grid; place-items: center; padding: 18px; }
+  #premium .backdrop { position: absolute; inset: 0; background: rgba(36,31,26,.6); backdrop-filter: blur(4px); }
+  #premium .card { position: relative; width: 100%; max-width: 560px; max-height: 88vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 26px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 16px; }
+  #premium h2 { margin: 0; font-family: var(--sans); font-size: 24px; letter-spacing: -.01em; }
+  #premium .sub { margin: 0; color: var(--soft); font-size: 14px; }
+  #premium .prem-list { margin: 0; padding-left: 18px; color: var(--soft); font-size: 13.5px; display: flex; flex-direction: column; gap: 3px; }
+  .plans { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .plan { position: relative; text-align: left; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; font: inherit; color: inherit; transition: border-color .15s ease, background-color .15s ease, transform .15s ease; }
+  .plan:hover { border-color: var(--accent); background: var(--panel-2); transform: translateY(-1px); }
+  .plan b { font-family: var(--sans); font-size: 16px; }
+  .plan .price { font-family: var(--sans); font-size: 26px; font-weight: 700; letter-spacing: -.01em; }
+  .plan small { color: var(--soft); font-size: 12px; }
+  .plan .tag { position: absolute; top: 10px; right: 10px; font-size: 9.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; padding: 2px 7px; }
+  .plan[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(178,74,52,.25); }
+  #premium .note { margin: 0; font-size: 12px; color: var(--faint); }
+  #premium .err { color: var(--danger); font-size: 13px; min-height: 16px; margin: 0; }
+  #premium .foot { display: flex; gap: 10px; align-items: center; }
+  #premium .foot .btn { flex: 1; }
+
+  /* Profil */
+  #profile { position: fixed; inset: 0; z-index: 1100; display: grid; place-items: center; padding: 18px; }
+  #profile .backdrop { position: absolute; inset: 0; background: rgba(36,31,26,.55); backdrop-filter: blur(4px); }
+  #profile .card { position: relative; width: 100%; max-width: 400px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 14px; }
+  #profile .head { display: flex; align-items: center; gap: 12px; }
+  #profile .avatar { width: 52px; height: 52px; font-size: 20px; }
+  #profile .head b { font-family: var(--sans); font-size: 20px; }
+  #profile .head small { display: block; color: var(--soft); font-size: 12.5px; }
+  #profile dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 13.5px; }
+  #profile dt { color: var(--soft); }
+  #profile dd { margin: 0; }
+  #profile .close { position: absolute; top: 12px; right: 12px; }
+
   .avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; font-weight: 700; font-size: 13px; font-family: var(--ui); }
   #home main { flex: 1; width: 100%; max-width: 1040px; margin: 0 auto; padding: 64px 26px 72px; display: flex; flex-direction: column; gap: 36px; }
   .eyebrow { font-family: var(--ui); font-size: 11.5px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: var(--accent); margin: 0; }
@@ -262,6 +307,8 @@
   .cm-av { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; flex: 0 0 20px; background: var(--panel-3); color: var(--soft); font-size: 10px; font-weight: 700; }
   .cm.mine .cm-av { background: var(--ink); color: var(--bg); }
   .cm-head b { font-weight: 600; font-size: 12.5px; color: var(--ink); }
+  .cm-head .cm-name { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+  .cm-head .cm-name:hover { color: var(--accent); }
   .cm-head span { font-size: 10.5px; color: var(--faint); margin-left: auto; }
   .cm-text { margin: 6px 0 0; color: var(--soft); font-size: 13px; line-height: 1.45; word-break: break-word; }
   .cm-del { font-size: 11px; margin-top: 5px; }
@@ -428,7 +475,9 @@
           <b id="sideUser">Nicht angemeldet</b>
           <small id="sideUserSub">Eigene Orte bleiben auf diesem Gerät.</small>
         </span>
+        <span class="prem-badge" id="premiumBadge" hidden title="Premium aktiv">★</span>
         <button type="button" class="btn ghost small" id="sideLogin">Anmelden</button>
+        <button type="button" class="btn small prem-btn" id="btnPremium">★ Premium</button>
       </div>
     </header>
 
@@ -575,6 +624,40 @@
     </form>
 
     <p class="note-box">Konto wird nur auf diesem Gerät gespeichert (Demo ohne Server). Für ein echtes Konto braucht es ein Backend.</p>
+  </div>
+</div>
+
+<div id="premium" hidden>
+  <div class="backdrop" id="premiumBackdrop"></div>
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="premiumTitle">
+    <button type="button" class="btn ghost small close" id="premiumClose" aria-label="Schließen">×</button>
+    <h2 id="premiumTitle">★ Premium</h2>
+    <p class="sub">Alles, was du über einen Lost Place wissen willst – auf einen Blick.</p>
+    <ul class="prem-list">
+      <li>Profile anderer Nutzer ansehen – mit Alter und Anzahl ihrer Orte</li>
+      <li>Genaue Entfernung von deinem Standort zum Ort</li>
+      <li>Parkplätze in der Nähe</li>
+      <li>Gelände rundherum im Luftbild</li>
+      <li>Orte mit Freunden teilen (Link kopieren)</li>
+    </ul>
+    <div class="plans" id="plans"></div>
+    <p class="err" id="premiumErr"></p>
+    <div class="foot">
+      <button type="button" class="btn" id="premiumBuy">Jetzt freischalten</button>
+    </div>
+    <p class="note">Demo ohne echten Zahlungsanbieter: Der Kauf wird nur auf diesem Gerät vermerkt. Für echtes Geld braucht es einen Zahlungsdienst (z. B. Stripe) und ein Backend.</p>
+  </div>
+</div>
+
+<div id="profile" hidden>
+  <div class="backdrop" id="profileBackdrop"></div>
+  <div class="card" role="dialog" aria-modal="true">
+    <button type="button" class="btn ghost small close" id="profileClose" aria-label="Schließen">×</button>
+    <div class="head">
+      <span class="avatar" id="profileAvatar">?</span>
+      <span><b id="profileName">—</b><small id="profileMeta"></small></span>
+    </div>
+    <dl id="profileFacts"></dl>
   </div>
 </div>
 
