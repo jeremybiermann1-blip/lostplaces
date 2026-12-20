@@ -505,17 +505,34 @@
     'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     { maxZoom: 20, maxNativeZoom: 19, attribution: 'Luftbild © Esri, Maxar, Earthstar Geographics' }
   );
-  const streetLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 20, maxNativeZoom: 19, attribution: '© OpenStreetMap-Mitwirkende (ODbL)'
+  // Grundkarte ohne eingebrannte Ortsnamen: die OSM-Standardkachel beschriftet
+  // Städte selbst – zusammen mit unseren Namen stand jeder Ort doppelt da.
+  // Carto „Positron“ (labels aus, nur Linien/Flächen) liefert genau das.
+  const streetLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}{r}.png', {
+    subdomains: 'abcd', maxZoom: 20, maxNativeZoom: 19,
+    attribution: '© OpenStreetMap-Mitwirkende (ODbL) · Carto'
   });
 
+  const osmFallback = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 20, maxNativeZoom: 19, attribution: '© OpenStreetMap-Mitwirkende (ODbL)'
+  });
+  let usingFallback = false;
+  streetLayer.on('tileerror', () => {
+    if (usingFallback) return;
+    usingFallback = true;
+    streetLayer.remove();
+    osmFallback.addTo(map);
+  });
   streetLayer.addTo(map);
   let baseKind = 'street';
 
   function setBase(kind) {
     baseKind = kind;
-    if (kind === 'sat') { map.removeLayer(streetLayer); satLayer.addTo(map); }
-    else { map.removeLayer(satLayer); streetLayer.addTo(map); }
+    if (kind === 'sat') { map.removeLayer(streetLayer); map.removeLayer(osmFallback); satLayer.addTo(map); }
+    else {
+      map.removeLayer(satLayer);
+      if (usingFallback) osmFallback.addTo(map); else streetLayer.addTo(map);
+    }
     if (document.body && document.body.classList) document.body.classList.toggle('sat', kind === 'sat');
     $$('[data-base]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.base === kind ? 'true' : 'false'));
   }
