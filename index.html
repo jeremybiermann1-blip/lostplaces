@@ -356,6 +356,13 @@
   .leaflet-labels-pane .city-label { background: none !important; border: 0 !important; }
   .city-label.small { font-size: 9px; font-weight: 500; color: #6a5b48; letter-spacing: .04em; }
   .city-label.dup { display: none !important; }
+  /* Leaflets .leaflet-div-icon gibt jedem Div-Icon weißen Kasten + Rand –
+     der wurde als zweiter, „fett“ aussehender Name über der Karte gesehen. */
+  .leaflet-container .leaflet-div-icon,
+  .leaflet-container .city-label,
+  .leaflet-container .lp-cluster {
+    background: none !important; border: 0 !important; box-shadow: none !important;
+  }
 
   #add { position: absolute; left: 16px; bottom: 16px; width: 340px; max-width: calc(100% - 32px); z-index: 500; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 12px; }
   #add h2 { margin: 0; font-size: 16px; letter-spacing: -.01em; }
