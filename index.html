@@ -613,8 +613,12 @@
         <label for="loginName">E-Mail</label>
         <input id="loginName" type="email" inputmode="email" autocomplete="email" placeholder="du@beispiel.de">
       </div>
+      <div class="field">
+        <label for="loginPass">Passwort</label>
+        <input id="loginPass" type="password" autocomplete="current-password" placeholder="••••••••">
+      </div>
       <p class="err" id="loginErr" role="alert"></p>
-      <button type="submit" class="btn wide">Code anfordern</button>
+      <button type="submit" class="btn wide">Anmelden</button>
       <p class="switch">Noch kein Konto? <button type="button" id="toRegister">Jetzt erstellen</button></p>
     </form>
 
@@ -622,6 +626,14 @@
       <div class="field">
         <label for="regEmail">E-Mail</label>
         <input id="regEmail" type="email" inputmode="email" autocomplete="email" placeholder="du@beispiel.de">
+      </div>
+      <div class="field">
+        <label for="regPass">Passwort (mind. 6 Zeichen)</label>
+        <input id="regPass" type="password" autocomplete="new-password" placeholder="••••••••">
+      </div>
+      <div class="field">
+        <label for="regPass2">Passwort wiederholen</label>
+        <input id="regPass2" type="password" autocomplete="new-password" placeholder="••••••••">
       </div>
       <p class="err" id="regErr" role="alert"></p>
       <button type="submit" class="btn wide" id="regSend">Code schicken</button>
@@ -640,7 +652,7 @@
     </form>
 
     <p class="code-sent" id="codeDemo" hidden></p>
-    <p class="note-box">Anmeldung per E-Mail-Code. Im Demo-Betrieb wird keine Mail verschickt – der Code steht dann hier.</p>
+    <p class="note-box">Anmeldung mit E-Mail, Passwort und Code. Im Demo-Betrieb wird keine Mail verschickt – der Code steht dann hier.</p>
   </div>
 </div>
 
