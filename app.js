@@ -925,11 +925,142 @@
   });
   paintChips();
 
+  // ---------- Suchleiste mit Vorschlägen ----------
+  // Tippt man „N“ ein, erscheinen gleich die Orte, die mit N anfangen.
+  const suggestEl = $('#suggest');
+  const searchInput = $('#search');
   let searchTimer = null;
-  $('#search').addEventListener('input', (e) => {
-    const v = e.target.value;
+  let sugList = [];
+  let sugIdx = -1;
+
+  function suggestRows(q) {
+    const needle = q.trim().toLowerCase();
+    if (!needle) return [];
+    const out = [];
+    const seen = Object.create(null);
+    const add = (p, kind) => {
+      const key = p.name.toLowerCase() + '|' + (p.land || '');
+      if (seen[key]) return;
+      seen[key] = 1;
+      out.push({ p: p, kind: kind });
+    };
+    // 1) Orte (Städte, Gemeinden, Dörfer) – Namen, die mit der Eingabe anfangen, zuerst
+    const places = searchPlaces(needle);
+    for (let i = 0; i < places.length && out.length < 12; i++) add(places[i], KIND_LABEL[places[i].kind] || 'Ort');
+    // 2) Lost Places, die so heißen
+    const lp = [];
+    for (let i = 0; i < ALL_PLACES.length && lp.length < 8; i++) {
+      const p = ALL_PLACES[i];
+      if (p.name.toLowerCase().indexOf(needle) === 0) lp.push(p);
+    }
+    for (let i = 0; i < lp.length && out.length < 16; i++) {
+      const p = lp[i];
+      out.push({ p: p, kind: 'Lost Place', lp: true });
+    }
+    return out;
+  }
+
+  function paintSuggest() {
+    if (!sugList.length) {
+      suggestEl.hidden = true;
+      searchInput.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    suggestEl.innerHTML = sugList.map((it, i) => {
+      const p = it.p;
+      if (it.lp) {
+        const c = catOf(p.cat);
+        return '<li><button type="button" role="option" class="' + (i === sugIdx ? 'act' : '') + '" data-i="' + i + '">' +
+          '<span class="s-ico" style="color:' + c.color + ';background:color-mix(in srgb, ' + c.color + ' 16%, transparent)">' + catIcon(p.cat, 13) + '</span>' +
+          '<span class="s-txt"><b>' + esc(p.name) + '</b><small>' + esc([p.city, p.country].filter(Boolean).join(' · ')) + '</small></span>' +
+          '<span class="s-kind">Lost Place</span>' +
+        '</button></li>';
+      }
+      return '<li><button type="button" role="option" class="' + (i === sugIdx ? 'act' : '') + '" data-i="' + i + '">' +
+        '<span class="s-ico">' + esc((p.name || '?').charAt(0).toUpperCase()) + '</span>' +
+        '<span class="s-txt"><b>' + esc(p.label || p.name) + '</b><small>' + esc(it.kind) + '</small></span>' +
+      '</button></li>';
+    }).join('');
+    suggestEl.hidden = false;
+    searchInput.setAttribute('aria-expanded', 'true');
+  }
+
+  function closeSuggest() {
+    sugList = []; sugIdx = -1;
+    suggestEl.hidden = true;
+    searchInput.setAttribute('aria-expanded', 'false');
+  }
+
+  function pickSuggest(i) {
+    const it = sugList[i];
+    if (!it) return;
+    const p = it.p;
+    if (it.lp) {
+      // Lost Place: Karte dorthin, Popup auf
+      closeSuggest();
+      searchInput.value = p.name;
+      searchTerm = '';
+      map.flyTo([p.lat, p.lon], 17, { duration: 0.6 });
+      setTimeout(() => {
+        const item = currentItems.find((x) => x.p === p);
+        if (item) openItemPopup(item);
+      }, 650);
+      return;
+    }
+    // Ort: Karte auf die Stadt, Liste auf die Stadt gefiltert
+    closeSuggest();
+    searchInput.value = p.name;
+    searchTerm = '';
+    goToCity(p.idx);
+  }
+
+  function openItemPopup(x) {
+    const m = L.circleMarker([x.p.lat, x.p.lon], {
+      renderer: pinCanvas, radius: 9, color: '#0a0c10', weight: 2,
+      fillColor: catOf(x.p.cat).color, fillOpacity: 1
+    });
+    m.addTo(markerLayer);
+    m.bindPopup(popupHtml(x.p, x.mine)).openPopup();
+  }
+
+  searchInput.addEventListener('input', () => {
+    const v = searchInput.value;
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => { searchTerm = v.trim(); render(); }, 180);
+    searchTimer = setTimeout(() => {
+      sugList = suggestRows(v);
+      sugIdx = -1;
+      paintSuggest();
+      searchTerm = v.trim();
+      render();
+    }, 120);
+  });
+
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' && sugList.length) {
+      e.preventDefault();
+      sugIdx = (sugIdx + 1) % sugList.length;
+      paintSuggest();
+    } else if (e.key === 'ArrowUp' && sugList.length) {
+      e.preventDefault();
+      sugIdx = (sugIdx - 1 + sugList.length) % sugList.length;
+      paintSuggest();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (sugIdx >= 0 && sugList[sugIdx]) pickSuggest(sugIdx);
+      else if (sugList.length) pickSuggest(0);
+      else if (searchTerm) { /* Suche in der Liste bleibt */ }
+    } else if (e.key === 'Escape') {
+      closeSuggest();
+    }
+  });
+
+  suggestEl.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-i]');
+    if (b) pickSuggest(+b.dataset.i);
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.search-wrap')) closeSuggest();
   });
 
   $('#chk-lpc').addEventListener('change', (e) => { showLpc = e.target.checked; render(); });
