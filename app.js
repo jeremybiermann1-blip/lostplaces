@@ -531,6 +531,9 @@
 
   function renderCityLabels() {
     cityLabels.clearLayers();
+    // Sicherheitsnetz: falls ein alter Name als DOM-Rest stehen geblieben ist
+    const pane = (typeof map.getPane === 'function') ? map.getPane('labelsPane') : null;
+    if (pane) { while (pane.firstChild) pane.removeChild(pane.firstChild); }
     const z = map.getZoom();
     const rule = labelRule(z);
     const bounds = map.getBounds().pad(0.25);
