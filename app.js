@@ -75,6 +75,50 @@
     own = [];
   }
 
+  // ---------- Premium (Demo: „Bezahlen" heißt hier nur bestätigen – kein echter Anbieter) ----------
+  // Preise laut Nutzer: erster Monat 2 €, danach 5 €/Monat, 30 €/Jahr, 120 € dauerhaft.
+  const PREMIUM_PLANS = {
+    first: { id: 'first', label: 'Erster Monat', price: 2, days: 31, note: '2 € für den ersten Monat' },
+    month: { id: 'month', label: 'Monat', price: 5, days: 31, note: '5 € je Monat' },
+    year: { id: 'year', label: 'Jahr', price: 30, days: 366, note: '30 € je Jahr' },
+    forever: { id: 'forever', label: 'Für immer', price: 120, days: 0, note: '120 € einmalig, dauerhaft' }
+  };
+  function premiumOf(name) {
+    const key = normName(name || currentUser || '');
+    const u = key && users[key];
+    if (!u || !u.premium) return null;
+    const p = u.premium;
+    if (p.plan === 'forever') return p;
+    if (p.until && new Date(p.until).getTime() > Date.now()) return p;
+    return null;
+  }
+  function isPremium() { return !!premiumOf(); }
+  function buyPremium(planId) {
+    if (!currentUser) return 'Bitte zuerst anmelden.';
+    const plan = PREMIUM_PLANS[planId];
+    if (!plan) return 'Diesen Tarif gibt es nicht.';
+    const u = users[currentUser];
+    const hadTrial = !!(u.premium && u.premium.trialUsed);
+    // „Erster Monat 2 €“ gilt nur einmal pro Konto.
+    if (planId === 'first' && hadTrial) return 'Der 2-€-Monat gilt nur beim ersten Mal. Nimm Monat, Jahr oder Für immer.';
+    const now = new Date();
+    const until = plan.days ? new Date(now.getTime() + plan.days * 86400000).toISOString() : null;
+    u.premium = {
+      plan: plan.id, since: now.toISOString(), until: until,
+      trialUsed: hadTrial || planId === 'first', price: plan.price
+    };
+    write(USERS_KEY, users);
+    return '';
+  }
+  function premiumUntilText() {
+    const p = premiumOf();
+    if (!p) return '';
+    if (p.plan === 'forever') return 'Für immer freigeschaltet';
+    try {
+      return 'bis ' + new Date(p.until).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    } catch (e) { return ''; }
+  }
+
   // ---------- Fotos (IndexedDB: Bilder sind zu groß für localStorage) ----------
   const PHOTO_DB = 'lostplaces-photos';
   const PHOTO_STORE = 'photos';
@@ -509,6 +553,7 @@
   let searchTerm = '';
   let activeCity = NATIONWIDE.name;
   let activeCityName = null;
+  let userPos = null;   // letzter ermittelter Standort (für die Entfernung)
 
   // ================================================================== Ortsnamen auf der Karte
   const LABEL_RULES = [
@@ -934,6 +979,32 @@
     );
   }
 
+  // Premium-Block im Popup: Entfernung, Parkplätze, Gelände, Teilen
+  function premiumBlock(p, key) {
+    const prem = isPremium();
+    const shareBtn = prem
+      ? '<button type="button" class="pp-prem-link" data-share="' + esc(key) + '">Ort teilen (Link kopieren)</button>'
+      : '<a href="#" class="pp-prem-link" data-openprem="1">Ort teilen – mit Premium</a>';
+    if (!prem) {
+      return '<div class="pp-prem">' +
+        '<div class="pp-prem-head">★ Premium</div>' +
+        '<p class="pp-prem-txt">Genaue Entfernung, Parkplätze, Gelände im Luftbild und Orte teilen.</p>' +
+        shareBtn +
+      '</div>';
+    }
+    const dist = userPos
+      ? 'ca. ' + distKm(userPos.lat, userPos.lon, p.lat, p.lon).toFixed(1) + ' km von deinem Standort'
+      : 'Standort noch nicht ermittelt';
+    const parkUrl = 'https://www.openstreetmap.org/#map=17/' + p.lat.toFixed(5) + '/' + p.lon.toFixed(5) + '&layers=Y';
+    return '<div class="pp-prem">' +
+      '<div class="pp-prem-head">★ Premium</div>' +
+      '<div class="pp-prem-row"><b>Entfernung</b><span>' + esc(dist) + '</span></div>' +
+      '<div class="pp-prem-row"><b>Parkplätze</b><a href="' + parkUrl + '" target="_blank" rel="noopener">Parkplätze auf der Karte ansehen</a></div>' +
+      '<div class="pp-prem-row"><b>Gelände</b><span>Luftbild rundherum ansehen (Satellit)</span></div>' +
+      shareBtn +
+    '</div>';
+  }
+
   function popupHtml(p, mine) {
     const c = catOf(p.cat);
     const mapsUrl = 'https://www.openstreetmap.org/?mlat=' + p.lat + '&mlon=' + p.lon + '#map=19/' + p.lat + '/' + p.lon;
@@ -945,7 +1016,11 @@
     const items = list.length
       ? list.map((cm) =>
           '<li class="cm' + (loggedIn && cm.user === currentUser ? ' mine' : '') + '">' +
-            '<span class="cm-head"><span class="cm-av">' + esc((cm.name || '?').charAt(0).toUpperCase()) + '</span><b>' + esc(cm.name) + '</b><span>' + esc(fmtDate(cm.at)) + '</span></span>' +
+            '<span class="cm-head">' +
+              '<span class="cm-av">' + esc((cm.name || '?').charAt(0).toUpperCase()) + '</span>' +
+              '<b class="cm-name" data-cmuser="' + esc(cm.user || '') + '">' + esc(cm.name) + '</b>' +
+              '<span>' + esc(fmtDate(cm.at)) + '</span>' +
+            '</span>' +
             '<p class="cm-text">' + esc(cm.text) + '</p>' +
             (loggedIn && cm.user === currentUser
               ? '<button type="button" class="link-danger cm-del" data-cdel="' + esc(cm.id) + '">löschen</button>'
@@ -982,6 +1057,7 @@
           ? '<div class="pp-meta"><span class="star">★ ' + p.rating.toFixed(1) + '</span><span>' + p.nratings + ' Bewertungen</span></div>'
           : '') +
         '<div class="pp-coords">' + Number(p.lat).toFixed(5) + ', ' + Number(p.lon).toFixed(5) + '</div>' +
+        premiumBlock(p, key) +
         '<div class="pp-actions">' +
           '<a href="' + mapsUrl + '" target="_blank" rel="noopener">OSM</a>' +
           '<a href="' + gmapsUrl + '" target="_blank" rel="noopener">Google Maps</a>' +
@@ -1124,6 +1200,40 @@
         e.popup.update();
       });
     });
+    el.querySelectorAll('[data-cmuser]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const who = b.dataset.cmuser;
+        if (!who) return;
+        if (!isPremium()) { openPremium(); return; }
+        openProfile(who);
+      });
+    });
+    const premLink = el.querySelector('[data-openprem]');
+    if (premLink) premLink.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openPremium();
+    });
+    const shareBtn = el.querySelector('[data-share]');
+    if (shareBtn) shareBtn.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const key = shareBtn.dataset.share;
+      const found = findPlaceByKey(key);
+      if (!found) return;
+      const p = found.p;
+      const url = location.origin + location.pathname + '#lp=' + encodeURIComponent(key);
+      const txt = p.name + ' – Lost Place auf der Karte: ' + url;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => {
+          shareBtn.textContent = 'Link kopiert ✓';
+          setTimeout(() => { shareBtn.textContent = 'Ort teilen (Link kopieren)'; }, 1800);
+        }).catch(() => { prompt('Link kopieren:', txt); });
+      } else { prompt('Link kopieren:', txt); }
+    });
+
     const loginBtn = el.querySelector('[data-openlogin]');
     if (loginBtn) loginBtn.addEventListener('click', (ev) => {
       ev.preventDefault();
@@ -1458,6 +1568,7 @@
     if (!navigator.geolocation) { alert('Standort wird von diesem Browser nicht unterstützt.'); return; }
     navigator.geolocation.getCurrentPosition((pos) => {
       const lat = pos.coords.latitude, lon = pos.coords.longitude;
+      userPos = { lat: lat, lon: lon };
       map.flyTo([lat, lon], 14, { duration: 0.7 });
       L.circleMarker([lat, lon], { radius: 7, color: '#58c48a', fillColor: '#58c48a', fillOpacity: .35, weight: 2 }).addTo(map);
     }, () => alert('Standort konnte nicht ermittelt werden.'));
@@ -1553,6 +1664,110 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   });
 
+  // ================================================================== Premium-Overlay
+  const premiumEl = $('#premium');
+  let premiumPlan = 'first';
+
+  function paintPlans() {
+    const box = $('#plans');
+    if (!box) return;
+    const hadTrial = !!(currentUser && users[currentUser] && users[currentUser].premium && users[currentUser].premium.trialUsed);
+    box.innerHTML = ['first', 'month', 'year', 'forever'].map((id) => {
+      const p = PREMIUM_PLANS[id];
+      const tag = id === 'first' ? (hadTrial ? '<span class="tag">schon genutzt</span>' : '<span class="tag">Angebot</span>')
+        : id === 'forever' ? '<span class="tag">einmalig</span>' : '';
+      return '<button type="button" class="plan" data-plan="' + id + '" aria-pressed="' + (id === premiumPlan ? 'true' : 'false') + '">' +
+        tag +
+        '<b>' + esc(p.label) + '</b>' +
+        '<span class="price">' + p.price + ' €</span>' +
+        '<small>' + esc(p.note) + '</small>' +
+      '</button>';
+    }).join('');
+    box.querySelectorAll('.plan').forEach((b) => {
+      b.addEventListener('click', () => {
+        premiumPlan = b.dataset.plan;
+        $('#premiumErr').textContent = '';
+        paintPlans();
+      });
+    });
+  }
+
+  function openPremium() {
+    if (!currentUser) { openAuth('register'); return; }
+    premiumEl.hidden = false;
+    $('#premiumErr').textContent = '';
+    const cur = premiumOf();
+    if (cur) premiumPlan = cur.plan;
+    paintPlans();
+  }
+  function closePremium() { premiumEl.hidden = true; }
+  const premBtn = $('#btnPremium');
+  if (premBtn) premBtn.addEventListener('click', openPremium);
+  const premClose = $('#premiumClose');
+  if (premClose) premClose.addEventListener('click', closePremium);
+  const premBack = $('#premiumBackdrop');
+  if (premBack) premBack.addEventListener('click', closePremium);
+  const premBuy = $('#premiumBuy');
+  if (premBuy) premBuy.addEventListener('click', () => {
+    const err = buyPremium(premiumPlan);
+    if (err) { $('#premiumErr').textContent = err; return; }
+    closePremium();
+    refreshUserUI();
+    refreshOpenPopup();
+    render();
+  });
+
+  // ================================================================== Profil-Overlay
+  const profileEl = $('#profile');
+  function openProfile(name) {
+    const key = normName(name || '');
+    const u = users[key];
+    if (!u) return;
+    const display = u.display || key;
+    $('#profileAvatar').textContent = display.charAt(0).toUpperCase();
+    $('#profileName').textContent = display;
+    const prem = premiumOf(key);
+    $('#profileMeta').textContent = prem ? '★ Premium' : 'Mitglied';
+    let since = '';
+    try { since = new Date(u.at).toLocaleDateString('de-DE', { month: '2-digit', year: 'numeric' }); } catch (e) {}
+    const places = read(PLACES_KEY + '.' + key, []);
+    const cm = comments.filter((c) => c.user === key).length;
+    const age = u.born ? ageFrom(u.born) : '';
+    $('#profileFacts').innerHTML =
+      '<dt>Dabei seit</dt><dd>' + esc(since) + '</dd>' +
+      '<dt>Alter</dt><dd>' + (age ? esc(age) : '<span class="link-btn" data-age-add="1">Alter angeben</span>') + '</dd>' +
+      '<dt>Eigene Orte</dt><dd>' + places.length + '</dd>' +
+      '<dt>Kommentare</dt><dd>' + cm + '</dd>';
+    profileEl.hidden = false;
+  }
+  function closeProfile() { profileEl.hidden = true; }
+  const profClose = $('#profileClose');
+  if (profClose) profClose.addEventListener('click', closeProfile);
+  const profBack = $('#profileBackdrop');
+  if (profBack) profBack.addEventListener('click', closeProfile);
+  const profFacts = $('#profileFacts');
+  if (profFacts) profFacts.addEventListener('click', (ev) => {
+    const t = ev.target.closest('[data-age-add]');
+    if (!t || !currentUser) return;
+    const y = prompt('In welchem Jahr bist du geboren? (z. B. 1996)');
+    if (!y) return;
+    const n = parseInt(y, 10);
+    if (!(n > 1900 && n <= new Date().getFullYear())) { alert('Bitte ein gültiges Geburtsjahr eingeben.'); return; }
+    users[currentUser].born = String(n);
+    write(USERS_KEY, users);
+    openProfile(currentUser);
+  });
+
+  function ageFrom(born) {
+    const b = new Date(born);
+    if (isNaN(b.getTime())) return '';
+    const now = new Date();
+    let a = now.getFullYear() - b.getFullYear();
+    const m = now.getMonth() - b.getMonth();
+    if (m < 0 || (m === 0 && now.getDate() < b.getDate())) a--;
+    return a >= 0 && a < 130 ? String(a) + ' Jahre' : '';
+  }
+
   // ================================================================== Menü <-> Karte
   const home = $('#home');
   const app = $('#app');
@@ -1568,9 +1783,17 @@
     if (sl) sl.hidden = loggedIn;
     $('#sideAvatar').textContent = displayName ? displayName.charAt(0).toUpperCase() : '?';
     $('#sideUser').textContent = loggedIn ? displayName : 'Nicht angemeldet';
+    const prem = loggedIn ? premiumOf() : null;
     $('#sideUserSub').textContent = loggedIn
-      ? 'Deine Orte werden in deinem Konto gespeichert.'
+      ? (prem ? 'Premium · ' + premiumUntilText() : 'Deine Orte werden in deinem Konto gespeichert.')
       : 'Eigene Orte bleiben auf diesem Gerät.';
+    const badge = $('#premiumBadge');
+    if (badge) badge.hidden = !prem;
+    const pb = $('#btnPremium');
+    if (pb) {
+      pb.hidden = false;
+      pb.textContent = prem ? '★ Premium aktiv' : '★ Premium holen';
+    }
   }
 
   function openMap() {
@@ -1591,6 +1814,12 @@
 
   $('#btnOpenMap').addEventListener('click', openMap);
   $('#btnBack').addEventListener('click', (e) => { e.preventDefault(); openHome(); });
+
+  // Eigenes Profil öffnen
+  const sideUserEl = $('#sideUser');
+  if (sideUserEl) sideUserEl.addEventListener('click', () => { if (currentUser) openProfile(currentUser); });
+  const homeUserName = $('#homeUser');
+  if (homeUserName) homeUserName.addEventListener('click', () => { if (currentUser) openProfile(currentUser); });
 
   // ================================================================== Anmelde-Overlay
   const auth = $('#auth');
