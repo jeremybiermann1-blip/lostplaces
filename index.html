@@ -167,7 +167,9 @@
   .group-count { font-size: 11.5px; color: var(--faint); }
   .empty { padding: 20px 9px; color: var(--soft); font-size: 14px; line-height: 1.6; }
 
-  .mapwrap { position: relative; flex: 1; min-width: 0; background: var(--panel-2); }
+  .mapwrap { position: relative; flex: 1; min-width: 0; background: #efe7d9; }
+  .mapwrap::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: #efe7d9; opacity: 0; transition: opacity .25s ease; z-index: 450; }
+  .mapwrap.loading::after { opacity: 1; }
   #map { position: absolute; inset: 0; background: var(--panel-2); }
   #map.picking { cursor: crosshair; }
 
