@@ -569,13 +569,34 @@
     return LABEL_RULES[LABEL_RULES.length - 1];
   }
 
+  // Eigene Ebene für die Ortsnamen: über den Kacheln und Markern, klick-durchlässig.
+  // Die Styles werden zusätzlich inline gesetzt – Leaflets .leaflet-div-icon
+  // (weißer Kasten mit Rand) machte aus jedem Namen einen zweiten, fetten Namen.
+  (function setupLabelPane() {
+    if (typeof map.createPane === 'function') {
+      map.createPane('labelsPane');
+      const lp = map.getPane && map.getPane('labelsPane');
+      if (lp) {
+        lp.style.zIndex = 450;
+        lp.style.pointerEvents = 'none';
+        lp.style.background = 'none';
+      }
+    }
+  })();
+
   function renderCityLabels() {
     cityLabels.clearLayers();
-    // Alle alten Namens-Elemente aus dem DOM entfernen (Leaflet räumt sie sonst
-    // erst beim nächsten Frame weg – bei schnellem Zoomen blieben Reste stehen).
+    // Alle alten Namens-Elemente aus dem DOM entfernen: Leaflet räumt sie erst
+    // beim nächsten Frame weg, bei schnellem Zoomen blieben Reste stehen – und
+    // genau die standen dann als zweiter (fetter) Name neben dem neuen.
     const boxes = document.querySelectorAll('.leaflet-container .city-label');
     for (let b = 0; b < boxes.length; b++) {
       const el = boxes[b];
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }
+    const stray = document.querySelectorAll('.leaflet-labels-pane > *');
+    for (let b = 0; b < stray.length; b++) {
+      const el = stray[b];
       if (el.parentNode) el.parentNode.removeChild(el);
     }
     const z = map.getZoom();
@@ -648,6 +669,7 @@
       L.marker([it.p.lat, it.p.lon], {
         interactive: false,
         keyboard: false,
+        pane: 'labelsPane',
         icon: L.divIcon({
           className: 'city-label' + (big ? '' : ' small'),
           html: esc(it.nm),
