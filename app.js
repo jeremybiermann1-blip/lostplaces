@@ -65,11 +65,25 @@
   }
 
   // Code anfordern: legt den Code ab und „verschickt" ihn (Demo: zeigt ihn an).
-  function requestCode(mail) {
+  // mode 'register': E-Mail + Passwort (2x) prüfen, Konto nach Code anlegen.
+  // mode 'login':    E-Mail + Passwort prüfen, Code bestätigt nur die Mail.
+  function requestCode(mail, mode, pass, pass2) {
     const key = normMail(mail);
     if (!mailOk(key)) return { err: 'Bitte gib eine gültige E-Mail-Adresse ein.' };
+    if (mode === 'register') {
+      if (users[key]) return { err: 'Mit dieser E-Mail gibt es schon ein Konto. Melde dich an.' };
+      if (!pass || pass.length < 6) return { err: 'Das Passwort braucht mindestens 6 Zeichen.' };
+      if (pass !== pass2) return { err: 'Die Passwörter sind nicht gleich.' };
+    } else {
+      const u = users[key];
+      if (!u) return { err: 'Kein Konto mit dieser E-Mail. Erstelle zuerst eins.' };
+      if (u.pass !== hashPass(pass || '')) return { err: 'Das Passwort stimmt nicht.' };
+    }
     const code = newCode();
-    pendingLogin = { mail: key, code: code, until: Date.now() + CODE_TTL };
+    pendingLogin = {
+      mail: key, mode: mode, code: code, until: Date.now() + CODE_TTL,
+      passHash: mode === 'register' ? hashPass(pass) : null
+    };
     return { err: '', mail: key, code: code };
   }
 
@@ -80,8 +94,14 @@
     if (!pendingLogin || pendingLogin.mail !== key) return 'Bitte zuerst einen Code anfordern.';
     if (Date.now() > pendingLogin.until) return 'Der Code ist abgelaufen. Bitte einen neuen anfordern.';
     if (c !== pendingLogin.code) return 'Der Code stimmt nicht.';
-    if (!users[key]) users[key] = { mail: key, at: new Date().toISOString(), display: key.split('@')[0] };
-    else users[key].mail = key;
+    if (!users[key]) {
+      users[key] = {
+        mail: key, pass: pendingLogin.passHash, at: new Date().toISOString(),
+        display: key.split('@')[0]
+      };
+    } else {
+      users[key].mail = key;
+    }
     write(USERS_KEY, users);
     currentUser = key;
     write(SESSION_KEY, { name: key });
@@ -2058,9 +2078,9 @@
     if (ci) ci.focus();
   }
 
-  function askCode(mail, mode) {
+  function askCode(mail, mode, pass, pass2) {
     pendingMode = mode;
-    const res = requestCode(mail);
+    const res = requestCode(mail, mode, pass, pass2);
     if (res.err) {
       (mode === 'login' ? $('#loginErr') : $('#regErr')).textContent = res.err;
       return;
@@ -2072,12 +2092,12 @@
 
   $('#formLogin').addEventListener('submit', (e) => {
     e.preventDefault();
-    askCode($('#loginName').value, 'login');
+    askCode($('#loginName').value, 'login', $('#loginPass').value);
   });
 
   $('#formRegister').addEventListener('submit', (e) => {
     e.preventDefault();
-    askCode($('#regEmail').value, 'register');
+    askCode($('#regEmail').value, 'register', $('#regPass').value, $('#regPass2').value);
   });
 
   $('#formCode').addEventListener('submit', (e) => {
