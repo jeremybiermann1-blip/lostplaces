@@ -118,6 +118,21 @@
   };
 
   // ================================================================== Kategorien
+  // Kleine Zeichen je Kategorie (SVG-Pfade, damit sie überall gleich aussehen)
+  const CAT_ICONS = {
+    ruine: '<path d="M3 20V9l4-3 3 2 3-3 4 3v12h-4v-4H9v4z"/>',
+    bunker: '<path d="M3 20v-6a4 4 0 0 1 4-4h1V7l3-2 3 2v3h1a4 4 0 0 1 4 4v6zM8 14h2v3H8z"/>',
+    industrie: '<path d="M3 20V8l4 3V8l4 3V8l4 3V8l4 3v9zM7 16h3v2H7zm6 0h3v2h-3z"/>',
+    verkehr: '<path d="M6 3h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2l1.5 2H16l-1.2-2H9.2L8 19H5.5L7 17a2 2 0 0 1-2-2V5a2 2 0 0 1 1-2zm0 4v5h12V7zm2 6.5a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4zm8 0a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4z"/>',
+    'gelände': '<path d="M2 20l6-9 4 5 3-4 5 8zM16 5a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/>',
+    sonstiges: '<path d="M12 3l2.4 5.3 5.6.6-4.2 3.9 1.2 5.7L12 15.7 7 18.5l1.2-5.7L4 8.9l5.6-.6z"/>'
+  };
+  function catIcon(k, size) {
+    const s = size || 14;
+    return '<svg class="ci" viewBox="0 0 24 24" width="' + s + '" height="' + s + '" aria-hidden="true" focusable="false">' +
+      (CAT_ICONS[k] || CAT_ICONS.sonstiges) + '</svg>';
+  }
+
   const CATS = {
     ruine:     { label: 'Ruine',     color: '#e07a3f' },
     bunker:    { label: 'Bunker',    color: '#8e7cc3' },
@@ -630,7 +645,7 @@
         const k = placeKey(x.p, x.mine);
         const cc = cmCount[k] || 0;
         return '<li><button type="button" class="row" data-lat="' + x.p.lat + '" data-lon="' + x.p.lon + '" data-key="' + esc(k) + '">' +
-          '<span class="dot" style="background:' + c.color + '"></span>' +
+          '<span class="cat-ico" style="color:' + c.color + '">' + catIcon(x.p.cat, 15) + '</span>' +
           '<span class="row-txt"><b>' + esc(x.p.name) + '</b><small>' + esc(c.label) + ' · ' + esc(where) + (x.mine ? ' · dein Ort' : '') + '</small></span>' +
           (cc ? '<span class="cm-badge" title="' + cc + ' Kommentar' + (cc === 1 ? '' : 'e') + '">💬 ' + cc + '</span>' : '') +
           '<span class="src-dot">' + (x.mine ? 'dein' : esc(x.src === 'lpc' ? 'LPC' : 'UH')) + '</span>' +
@@ -688,7 +703,7 @@
     return (
       '<div class="pp" data-key="' + esc(key) + '">' +
         '<div class="pp-top">' +
-          '<span class="pp-cat" style="--c:' + c.color + '"><i></i>' + esc(p.catLabel || c.label) + '</span>' +
+          '<span class="pp-cat" style="--c:' + c.color + '">' + catIcon(p.cat, 12) + esc(p.catLabel || c.label) + '</span>' +
           '<span class="pp-src">' + esc(srcName) + '</span>' +
         '</div>' +
         '<strong class="pp-name">' + esc(p.name) + '</strong>' +
@@ -867,6 +882,19 @@
     }, 700);
   });
 
+  // Legende mit den Kategorie-Zeichen füllen
+  (function fillLegend() {
+    const order = ['ruine', 'bunker', 'industrie', 'verkehr', 'gelände', 'sonstiges'];
+    $$('.legend .lg-row').forEach((row, i) => {
+      const k = order[i];
+      const box = row.querySelector('.lg-ico');
+      if (!k || !box) return;
+      box.innerHTML = catIcon(k, 11);
+      box.style.color = CATS[k].color;
+      box.style.background = 'transparent';
+    });
+  })();
+
   // ================================================================== Filter & Suche
   // Kategorie-Chips
   const chipBox = $('#catChips');
@@ -874,7 +902,7 @@
   chipAll.type = 'button';
   chipAll.className = 'cat-chip';
   chipAll.dataset.cat = 'alle';
-  chipAll.innerHTML = 'Alle';
+  chipAll.innerHTML = '<svg class="ci" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M4 6h16v3H4zm0 5h16v3H4zm0 5h10v3H4z"/></svg>Alle';
   chipBox.appendChild(chipAll);
   Object.keys(CATS).forEach((k) => {
     const b = document.createElement('button');
@@ -882,7 +910,7 @@
     b.className = 'cat-chip';
     b.dataset.cat = k;
     b.style.setProperty('--c', CATS[k].color);
-    b.innerHTML = '<i></i>' + CATS[k].label;
+    b.innerHTML = catIcon(k, 13) + CATS[k].label;
     chipBox.appendChild(b);
   });
   function paintChips() {
