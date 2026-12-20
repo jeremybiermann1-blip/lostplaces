@@ -51,9 +51,20 @@ Es gibt keinen Namen und kein Passwort mehr: E-Mail eingeben, „Code schicken",
 Der Code gilt 15 Minuten und nur einmal.
 
 Im **Demo-Betrieb** (kein Server) wird keine Mail verschickt – der Code steht
-dann direkt im Anmeldefenster als „Demo-Code: 123456". Für echten Mailversand
-braucht es einen kleinen Endpunkt (z. B. Cloudflare Worker mit Mail-API), der
-den Code erzeugt, per Mail schickt und beim Prüfen bestätigt.
+dann direkt im Anmeldefenster als „Demo-Code: 123456".
+
+Für echten Mailversand: `mail-worker.js` als Cloudflare Worker veröffentlichen
+(kostenlos) und in `index.html` eintragen:
+
+```html
+<script>window.LP_MAIL_API = 'https://<dein-worker>.workers.dev';</script>
+```
+
+Worker-Variablen: `RESEND_API_KEY` (kostenlos bei resend.com), `MAIL_FROM`
+(z. B. `Lost Places <no-reply@deine-domain.de>`), `ALLOWED_ORIGIN` und ein
+KV-Namespace `CODE_KV` (Binding). Der Worker schickt den Code per Mail und
+prüft ihn beim Eingeben; ist er nicht erreichbar, zeigt die App den Code
+ersatzweise doch an.
 
 ## Hinweis
 
