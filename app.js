@@ -119,6 +119,87 @@
     } catch (e) { return ''; }
   }
 
+  // ---------- Karte bezahlen ----------
+  // Der Server (z. B. Cloudflare Worker / Node) nimmt den Betrag entgegen und
+  // belastet die Karte über Stripe. Hier steht nur die Adresse des Endpunkts.
+  // Solange kein eigener Endpunkt eingetragen ist, läuft der Demo-Modus.
+  const PAY_API = (window.LP_PAY_API || '').trim();
+  const PAY_DEV_KEY = 'lp_pay_dev';
+
+  function digitsOnly(v) { return String(v || '').replace(/\D+/g, ''); }
+
+  function luhn(num) {
+    const s = digitsOnly(num);
+    if (s.length < 12 || s.length > 19) return false;
+    let sum = 0, alt = false;
+    for (let i = s.length - 1; i >= 0; i--) {
+      let n = +s[i];
+      if (alt) { n *= 2; if (n > 9) n -= 9; }
+      sum += n; alt = !alt;
+    }
+    return sum % 10 === 0;
+  }
+
+  function payCardFields() {
+    return {
+      card: $('#payCard'), exp: $('#payExp'), cvc: $('#payCvc'), zip: $('#payZip')
+    };
+  }
+
+  // Fehlermeldung oder '' – was der Browser prüfen kann, prüfen wir vorher.
+  function validateCard() {
+    const f = payCardFields();
+    const num = digitsOnly(f.card.value);
+    if (!luhn(num)) return 'Bitte eine gültige Kartennummer eingeben.';
+    const exp = digitsOnly(f.exp.value);
+    if (exp.length !== 4) return 'Bitte Gültigkeitsdatum als MM/JJ eingeben.';
+    const mm = +exp.slice(0, 2), yy = +exp.slice(2);
+    if (mm < 1 || mm > 12) return 'Der Monat muss zwischen 01 und 12 liegen.';
+    const now = new Date();
+    const expEnd = new Date(2000 + yy, mm, 1);
+    if (expEnd <= now) return 'Diese Karte ist abgelaufen.';
+    if (digitsOnly(f.cvc.value).length < 3) return 'Bitte den CVC (3 Ziffern auf der Rückseite) eingeben.';
+    if (digitsOnly(f.zip.value).length < 3) return 'Bitte die Postleitzahl eingeben.';
+    return '';
+  }
+
+  // Bezahlung: echter Endpunkt, wenn konfiguriert – sonst Demo-Modus (nur lokal).
+  function payWithCard(planId) {
+    const plan = PREMIUM_PLANS[planId];
+    if (!plan) return Promise.resolve('Diesen Tarif gibt es nicht.');
+    const err = validateCard();
+    if (err) return Promise.resolve(err);
+    const f = payCardFields();
+    const payload = {
+      plan: plan.id,
+      amount: plan.price * 100,
+      currency: 'eur',
+      name: (users[currentUser] && (users[currentUser].display || currentUser)) || '',
+      card: digitsOnly(f.card.value),
+      exp: digitsOnly(f.exp.value),
+      cvc: digitsOnly(f.cvc.value),
+      zip: digitsOnly(f.zip.value)
+    };
+    if (!PAY_API) {
+      // Demo: nichts wird belastet, nur lokal vermerkt.
+      const e = buyPremium(planId);
+      return Promise.resolve(e || '');
+    }
+    return fetch(PAY_API, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).then((r) => r.json().then((j) => ({ ok: r.ok, j: j })))
+      .then((res) => {
+        if (!res.ok || !res.j || !res.j.ok) {
+          return (res.j && (res.j.error || res.j.message)) || 'Die Zahlung wurde abgelehnt.';
+        }
+        const e = buyPremium(planId);
+        if (e) return e;
+        return '';
+      })
+      .catch(() => 'Der Zahlungsdienst ist gerade nicht erreichbar. Bitte später noch einmal versuchen.');
+  }
+
   // ---------- Fotos (IndexedDB: Bilder sind zu groß für localStorage) ----------
   const PHOTO_DB = 'lostplaces-photos';
   const PHOTO_STORE = 'photos';
@@ -1740,13 +1821,51 @@
   if (premBack) premBack.addEventListener('click', closePremium);
   const premBuy = $('#premiumBuy');
   if (premBuy) premBuy.addEventListener('click', () => {
-    const err = buyPremium(premiumPlan);
-    if (err) { $('#premiumErr').textContent = err; return; }
-    closePremium();
-    refreshUserUI();
-    refreshOpenPopup();
-    render();
+    const errBox = $('#premiumErr');
+    const payBox = $('#payBox');
+    const already = payBox && !payBox.hidden;
+    if (!already) {
+      // Erst die Kartenfelder zeigen, dann erst bezahlen.
+      payBox.hidden = false;
+      premBuy.textContent = 'Jetzt bezahlen (' + PREMIUM_PLANS[premiumPlan].price + ' €)';
+      $('#payNote').textContent = PAY_API
+        ? 'Sicher bezahlen – die Karte wird auf dem Server geprüft.'
+        : 'Demo-Modus: Es wird kein Geld belastet, nur der Zugang auf diesem Gerät vermerkt.';
+      errBox.textContent = '';
+      const c = $('#payCard');
+      if (c) c.focus();
+      return;
+    }
+    errBox.textContent = 'Bitte warten …';
+    premBuy.disabled = true;
+    payWithCard(premiumPlan).then((e) => {
+      premBuy.disabled = false;
+      if (e) { errBox.textContent = e; return; }
+      errBox.textContent = '';
+      payBox.hidden = true;
+      premBuy.textContent = 'Jetzt mit Karte bezahlen';
+      closePremium();
+      refreshUserUI();
+      refreshOpenPopup();
+      render();
+    });
   });
+
+  // Kartennummer hübsch gruppieren, Ablaufdatum mit Schrägstrich
+  (function cardInputs() {
+    const f = payCardFields();
+    if (!f.card) return;
+    f.card.addEventListener('input', () => {
+      const d = digitsOnly(f.card.value).slice(0, 19);
+      f.card.value = d.replace(/(.{4})/g, '$1 ').trim();
+    });
+    f.exp.addEventListener('input', () => {
+      const d = digitsOnly(f.exp.value).slice(0, 4);
+      f.exp.value = d.length > 2 ? d.slice(0, 2) + '/' + d.slice(2) : d;
+    });
+    f.cvc.addEventListener('input', () => { f.cvc.value = digitsOnly(f.cvc.value).slice(0, 4); });
+    f.zip.addEventListener('input', () => { f.zip.value = digitsOnly(f.zip.value).slice(0, 10); });
+  })();
 
   // ================================================================== Profil-Overlay
   const profileEl = $('#profile');
